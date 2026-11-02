@@ -9,6 +9,13 @@ option(LLME_ENABLE_TSAN "Enable ThreadSanitizer" OFF)
 add_library(llme_build_options INTERFACE)
 
 target_compile_features(llme_build_options INTERFACE cxx_std_20)
+target_compile_options(llme_build_options INTERFACE 
+    -Wall
+    -Wextra
+    -Wpedantic
+    -Wconversion
+    -Wshadow
+)
 
 if (LLME_ENABLE_ASAN_UBSAN)
     target_compile_options(llme_build_options INTERFACE 
