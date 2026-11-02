@@ -31,10 +31,10 @@ jobs:
         uses: actions/checkout@v6
 
       - name: Configure
-        run: cmake --preset debug
+        run: cmake --preset asan-ubsan
 
       - name: Build
-        run: cmake --build --preset debug
+        run: cmake --build --preset asan-ubsan
 
       - name: Test
-        run: ctest --preset debug
+        run: ctest --preset asan-ubsan
