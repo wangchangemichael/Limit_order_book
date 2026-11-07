@@ -56,14 +56,22 @@ FetchContent_Declare(
 
 FetchContent_MakeAvailable(googletest)
 
+add_library(llme_core STATIC src/order_id.cpp)
+target_include_directories(llme_core PUBLIC include)
+target_link_libraries(llme_core PRIVATE llme_build_options)
 
 add_executable(llme_demo src/main.cpp)
 target_link_libraries(llme_demo PRIVATE llme_build_options)
-enable_testing()
 
+
+
+
+
+enable_testing()
 add_executable(llme_tests tests/smoke_test.cpp)
 
 target_link_libraries(llme_tests PRIVATE llme_build_options)
+target_link_libraries(llme_tests PRIVATE llme_core)
 
 target_link_libraries(llme_tests PRIVATE GTest::gtest_main)
 
