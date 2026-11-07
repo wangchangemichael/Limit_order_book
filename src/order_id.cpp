@@ -11,3 +11,4 @@ std::optional<llme::OrderId> llme::OrderId::create_id(std::uint64_t id) {
                 return std::nullopt;
         return OrderId(id);
 }
+

@@ -1,6 +1,7 @@
 #include "llme/order_id.hpp"
 #include <gtest/gtest.h>
 #include <limits>
+#include <type_traits>
 
 TEST(Smoketest, BasicArithmetic) { EXPECT_EQ(2 + 3, 5); }
 
@@ -42,3 +43,6 @@ TEST(OrderIdTest, CheckLegitMaxBoudaries) {
 
         EXPECT_EQ(result_max->id(), std::numeric_limits<std::uint64_t>::max());
 }
+
+static_assert(!std::is_convertible_v<std::uint64_t, llme::OrderId>);
+static_assert(!std::is_constructible_v<llme::OrderId>);
