@@ -56,7 +56,11 @@ FetchContent_Declare(
 
 FetchContent_MakeAvailable(googletest)
 
-add_library(llme_core STATIC src/order_id.cpp)
+add_library(llme_core STATIC)
+target_sources(llme_core PRIVATE
+    src/order_id.cpp
+    src/price.cpp
+)
 target_include_directories(llme_core PUBLIC include)
 target_link_libraries(llme_core PRIVATE llme_build_options)
 

@@ -1,4 +1,5 @@
 #include "llme/order_id.hpp"
+#include "llme/price.hpp"
 #include <gtest/gtest.h>
 #include <limits>
 #include <type_traits>
@@ -46,3 +47,13 @@ TEST(OrderIdTest, CheckLegitMaxBoudaries) {
 
 static_assert(!std::is_convertible_v<std::uint64_t, llme::OrderId>);
 static_assert(!std::is_constructible_v<llme::OrderId>);
+
+TEST(PriceTest, RefuseZeros) {
+        auto result = llme::Price::create_price(0);
+        EXPECT_FALSE(result.has_value());
+}
+
+TEST(PriceTest, RefuseNegative) {
+        auto result = llme::Price::create_price(-1);
+        EXPECT_FALSE(result.has_value());
+}
