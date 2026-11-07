@@ -1,5 +1,6 @@
 #include "llme/order_id.hpp"
 #include <gtest/gtest.h>
+#include <limits>
 
 TEST(Smoketest, BasicArithmetic) { EXPECT_EQ(2 + 3, 5); }
 
@@ -11,5 +12,33 @@ TEST(OrderIdTest, RefuseZeros) {
 TEST(OrderIdTest, NonZeroId) {
         auto result = llme::OrderId::create_id(42);
         ASSERT_TRUE(result.has_value());
-        ASSERT_TRUE(result->id() == 42);
+        EXPECT_EQ(result->id(), 42);
+}
+
+TEST(OrderIdTest, EqualIdTest) {
+        auto result1 = llme::OrderId::create_id(42);
+        auto result2 = llme::OrderId::create_id(43);
+        auto result3 = llme::OrderId::create_id(42);
+        ASSERT_TRUE(result1.has_value());
+        ASSERT_TRUE(result2.has_value());
+        ASSERT_TRUE(result3.has_value());
+
+        EXPECT_FALSE(*result1 == *result2);
+        EXPECT_EQ(*result1, *result3);
+}
+
+TEST(OrderIdTest, CheckLegitMinBoudaries) {
+        auto result_min = llme::OrderId::create_id(1);
+
+        ASSERT_TRUE(result_min.has_value());
+
+        EXPECT_EQ(result_min->id(), 1);
+}
+
+TEST(OrderIdTest, CheckLegitMaxBoudaries) {
+        auto result_max = llme::OrderId::create_id(std::numeric_limits<std::uint64_t>::max());
+
+        ASSERT_TRUE(result_max.has_value());
+
+        EXPECT_EQ(result_max->id(), std::numeric_limits<std::uint64_t>::max());
 }
