@@ -13,6 +13,7 @@ class Quantity {
         bool operator<(const Quantity &) const;
         bool operator>(const Quantity &) const;
         bool try_add(const Quantity &);
+        bool try_subtract(const Quantity &);
 
       private:
         std::uint64_t value;

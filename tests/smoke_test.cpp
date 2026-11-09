@@ -161,4 +161,34 @@ TEST(QuantityTest, CheckBoundaries) {
         EXPECT_EQ(D.get_quantity(), 0);
 }
 
+TEST(QuantityTest, CheckSubtractionLegal) {
+        llme::Quantity A(10);
+        llme::Quantity B(5);
+
+        bool res = A.try_subtract(B);
+        EXPECT_TRUE(res);
+        EXPECT_EQ(A.get_quantity(), 5);
+        EXPECT_EQ(B.get_quantity(), 5);
+}
+
+TEST(QuantityTest, CheckSubtractionBoundary) {
+        llme::Quantity A(5);
+        llme::Quantity B(5);
+
+        bool res = A.try_subtract(B);
+        EXPECT_TRUE(res);
+        EXPECT_EQ(A.get_quantity(), 0);
+        EXPECT_EQ(B.get_quantity(), 5);
+}
+
+TEST(QuantityTest, CheckSubtractionIllegal) {
+        llme::Quantity A(5);
+        llme::Quantity B(6);
+
+        bool res = A.try_subtract(B);
+        EXPECT_FALSE(res);
+        EXPECT_EQ(A.get_quantity(), 5);
+        EXPECT_EQ(B.get_quantity(), 6);
+}
+
 static_assert(!std::is_convertible_v<std::uint64_t, llme::Quantity>);

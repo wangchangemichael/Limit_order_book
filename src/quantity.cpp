@@ -17,3 +17,11 @@ bool llme::Quantity::try_add(const Quantity &rhs) {
         value += rhs_quantity;
         return true;
 }
+
+bool llme::Quantity::try_subtract(const Quantity &rhs) {
+        std::uint64_t rhs_quantity = rhs.get_quantity();
+        if (value < rhs_quantity)
+                return false;
+        value -= rhs_quantity;
+        return true;
+}
