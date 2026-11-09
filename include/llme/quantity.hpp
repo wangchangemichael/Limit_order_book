@@ -9,9 +9,10 @@ class Quantity {
       public:
         explicit Quantity(std::uint64_t);
         std::uint64_t get_quantity() const;
-        bool operator==(const Quantity &rhs) const;
-        bool operator<(const Quantity &rhs) const;
-        bool operator>(const Quantity &rhs) const;
+        bool operator==(const Quantity &) const;
+        bool operator<(const Quantity &) const;
+        bool operator>(const Quantity &) const;
+        bool try_add(const Quantity &);
 
       private:
         std::uint64_t value;

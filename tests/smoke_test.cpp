@@ -124,4 +124,41 @@ TEST(QuantityTest, CompareQuantity) {
         EXPECT_FALSE(A > C);
 }
 
+TEST(QuantityTest, CheckAdditionLegal) {
+        llme::Quantity A(10);
+        llme::Quantity B(5);
+
+        bool res = A.try_add(B);
+        EXPECT_TRUE(res);
+        EXPECT_EQ(A.get_quantity(), 15);
+        EXPECT_EQ(B.get_quantity(), 5);
+}
+
+TEST(QuantityTest, CheckAdditionIllegal) {
+        llme::Quantity A(std::numeric_limits<std::uint64_t>::max());
+        llme::Quantity B(1);
+
+        bool res = A.try_add(B);
+        EXPECT_EQ(res, false);
+        EXPECT_EQ(A.get_quantity(), std::numeric_limits<std::uint64_t>::max());
+}
+
+TEST(QuantityTest, CheckBoundaries) {
+        llme::Quantity A(std::numeric_limits<std::uint64_t>::max() - 273);
+        llme::Quantity B(273);
+
+        bool res = A.try_add(B);
+        EXPECT_TRUE(res);
+        EXPECT_EQ(A.get_quantity(), std::numeric_limits<std::uint64_t>::max());
+        EXPECT_EQ(B.get_quantity(), 273);
+
+        llme::Quantity C(std::numeric_limits<std::uint64_t>::max());
+        llme::Quantity D(0);
+
+        bool res2 = C.try_add(D);
+        EXPECT_TRUE(res2);
+        EXPECT_EQ(C.get_quantity(), std::numeric_limits<std::uint64_t>::max());
+        EXPECT_EQ(D.get_quantity(), 0);
+}
+
 static_assert(!std::is_convertible_v<std::uint64_t, llme::Quantity>);
