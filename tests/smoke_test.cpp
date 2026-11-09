@@ -1,5 +1,6 @@
 #include "llme/order_id.hpp"
 #include "llme/price.hpp"
+#include "llme/quantity.hpp"
 #include <gtest/gtest.h>
 #include <limits>
 #include <type_traits>
@@ -58,16 +59,57 @@ TEST(PriceTest, RefuseNegative) {
         EXPECT_FALSE(result.has_value());
 }
 
-TEST(PriceTest, CheckPriceGetMinTick)
-{
-    auto result = llme::Price::create_price(1);
-    ASSERT_TRUE(result.has_value());
-    EXPECT_EQ(result->get_price(), 1);
+TEST(PriceTest, CheckPriceGetMinTick) {
+        auto result = llme::Price::create_price(1);
+        ASSERT_TRUE(result.has_value());
+        EXPECT_EQ(result->get_price(), 1);
 }
 
-TEST(PriceTest, CheckPricePerserveTick)
+TEST(PriceTest, CheckPricePerserveTick) {
+        auto result = llme::Price::create_price(1025);
+        ASSERT_TRUE(result.has_value());
+        EXPECT_EQ(result->get_price(), 1025);
+}
+
+TEST(PriceTest, ComparePrice) {
+        auto A = llme::Price::create_price(1000);
+        auto B = llme::Price::create_price(1001);
+        auto C = llme::Price::create_price(1000);
+        ASSERT_TRUE(A.has_value());
+        ASSERT_TRUE(B.has_value());
+        ASSERT_TRUE(C.has_value());
+
+        EXPECT_TRUE(*A != *B);
+        EXPECT_TRUE(*A == *C);
+        EXPECT_TRUE(*A < *B);
+        EXPECT_TRUE(*B > *A);
+        EXPECT_FALSE(*A < *C);
+        EXPECT_FALSE(*A > *C);
+}
+
+TEST(PriceTest, CheckIllegalPriceMin) {
+        auto Min = llme::Price::create_price(std::numeric_limits<std::int64_t>::min());
+        ASSERT_FALSE(Min.has_value());
+        auto Max = llme::Price::create_price(std::numeric_limits<std::int64_t>::max());
+        ASSERT_TRUE(Max.has_value());
+        EXPECT_EQ(Max->get_price(), std::numeric_limits<std::int64_t>::max());
+}
+
+static_assert(!std::is_convertible_v<std::int64_t, llme::Price>);
+static_assert(!std::is_constructible_v<llme::Price>);
+
+
+TEST(QuantityTest, CheckCreation)
 {
-    auto result = llme::Price::create_price(1025);
-    ASSERT_TRUE(result.has_value());
-    EXPECT_EQ(result->get_price(), 1025);
+    llme::Quantity zero(0);
+    llme::Quantity MillionPlusOne(1000001);
+
+    EXPECT_EQ(zero.get_quantity(), 0);
+    EXPECT_EQ(MillionPlusOne.get_quantity(), 1000001);
+}
+
+TEST(QuantityTest, CheckMaxValue)
+{
+    llme::Quantity Max(std::numeric_limits<std::uint64_t>::max());
+    EXPECT_EQ(Max.get_quantity(), std::numeric_limits<std::uint64_t>::max());
 }

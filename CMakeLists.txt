@@ -60,6 +60,7 @@ add_library(llme_core STATIC)
 target_sources(llme_core PRIVATE
     src/order_id.cpp
     src/price.cpp
+    src/quantity.cpp
 )
 target_include_directories(llme_core PUBLIC include)
 target_link_libraries(llme_core PRIVATE llme_build_options)
