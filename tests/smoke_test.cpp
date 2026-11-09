@@ -98,18 +98,30 @@ TEST(PriceTest, CheckIllegalPriceMin) {
 static_assert(!std::is_convertible_v<std::int64_t, llme::Price>);
 static_assert(!std::is_constructible_v<llme::Price>);
 
+TEST(QuantityTest, CheckCreation) {
+        llme::Quantity zero(0);
+        llme::Quantity MillionPlusOne(1000001);
 
-TEST(QuantityTest, CheckCreation)
-{
-    llme::Quantity zero(0);
-    llme::Quantity MillionPlusOne(1000001);
-
-    EXPECT_EQ(zero.get_quantity(), 0);
-    EXPECT_EQ(MillionPlusOne.get_quantity(), 1000001);
+        EXPECT_EQ(zero.get_quantity(), 0);
+        EXPECT_EQ(MillionPlusOne.get_quantity(), 1000001);
 }
 
-TEST(QuantityTest, CheckMaxValue)
-{
-    llme::Quantity Max(std::numeric_limits<std::uint64_t>::max());
-    EXPECT_EQ(Max.get_quantity(), std::numeric_limits<std::uint64_t>::max());
+TEST(QuantityTest, CheckMaxValue) {
+        llme::Quantity Max(std::numeric_limits<std::uint64_t>::max());
+        EXPECT_EQ(Max.get_quantity(), std::numeric_limits<std::uint64_t>::max());
 }
+
+TEST(QuantityTest, CompareQuantity) {
+        llme::Quantity A(0);
+        llme::Quantity B(1);
+        llme::Quantity C(0);
+
+        EXPECT_TRUE(A != B);
+        EXPECT_TRUE(A == C);
+        EXPECT_TRUE(A < B);
+        EXPECT_TRUE(B > A);
+        EXPECT_FALSE(A < C);
+        EXPECT_FALSE(A > C);
+}
+
+static_assert(!std::is_convertible_v<std::uint64_t, llme::Quantity>);
