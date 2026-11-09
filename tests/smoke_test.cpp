@@ -57,3 +57,17 @@ TEST(PriceTest, RefuseNegative) {
         auto result = llme::Price::create_price(-1);
         EXPECT_FALSE(result.has_value());
 }
+
+TEST(PriceTest, CheckPriceGetMinTick)
+{
+    auto result = llme::Price::create_price(1);
+    ASSERT_TRUE(result.has_value());
+    EXPECT_EQ(result->get_price(), 1);
+}
+
+TEST(PriceTest, CheckPricePerserveTick)
+{
+    auto result = llme::Price::create_price(1025);
+    ASSERT_TRUE(result.has_value());
+    EXPECT_EQ(result->get_price(), 1025);
+}
