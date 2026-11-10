@@ -1,3 +1,4 @@
+#include "llme/order.hpp"
 #include "llme/order_id.hpp"
 #include "llme/price.hpp"
 #include "llme/quantity.hpp"
@@ -192,3 +193,69 @@ TEST(QuantityTest, CheckSubtractionIllegal) {
 }
 
 static_assert(!std::is_convertible_v<std::uint64_t, llme::Quantity>);
+
+TEST(OrderTest, CheckOrderCreation) {
+        std::optional<llme::OrderId> id = llme::OrderId::create_id(42);
+        ASSERT_TRUE(id.has_value());
+        llme::Quantity initial_quantity(100);
+        std::optional<llme::Price> price = llme::Price::create_price(1025);
+        ASSERT_TRUE(price.has_value());
+        std::optional<llme::Order> res = llme::Order::create_order(*id, initial_quantity,
+                                                    *price, llme::Order::Direction::BUY);
+
+        ASSERT_TRUE(res.has_value());
+
+        EXPECT_EQ(res->query_id().id(), 42);
+        EXPECT_EQ(res->query_total().get_quantity(), 100);
+        EXPECT_EQ(res->query_left().get_quantity(), 100);
+        EXPECT_EQ(res->query_price().get_price(), 1025);
+        EXPECT_EQ(res->query_direction(), llme::Order::Direction::BUY);
+}
+
+TEST(OrderTest, Order0StockCreation)
+{
+        std::optional<llme::OrderId> id = llme::OrderId::create_id(42);        
+        ASSERT_TRUE(id.has_value());
+        llme::Quantity initial_quantity(0);
+        std::optional<llme::Price> price = llme::Price::create_price(1025);
+        ASSERT_TRUE(price.has_value()); 
+        std::optional<llme::Order> res = llme::Order::create_order(*id, initial_quantity, *price, llme::Order::Direction::BUY);
+        ASSERT_FALSE(res.has_value());
+}
+
+TEST(OrderTest, Order1StockCreation)
+{
+        std::optional<llme::OrderId> id = llme::OrderId::create_id(42);        
+        ASSERT_TRUE(id.has_value());
+        llme::Quantity initial_quantity(1);
+        std::optional<llme::Price> price = llme::Price::create_price(1025);
+        ASSERT_TRUE(price.has_value()); 
+        std::optional<llme::Order> res = llme::Order::create_order(*id, initial_quantity, *price, llme::Order::Direction::BUY);
+        ASSERT_TRUE(res.has_value());
+        EXPECT_EQ(res->query_total().get_quantity(), 1);
+        EXPECT_EQ(res->query_left().get_quantity(), 1);
+}
+
+TEST(OrderTest, Order1MStockCreation)
+{
+        std::optional<llme::OrderId> id = llme::OrderId::create_id(42);        
+        ASSERT_TRUE(id.has_value());
+        llme::Quantity initial_quantity(1000000);
+        std::optional<llme::Price> price = llme::Price::create_price(1025);
+        ASSERT_TRUE(price.has_value()); 
+        std::optional<llme::Order> res = llme::Order::create_order(*id, initial_quantity, *price, llme::Order::Direction::BUY);
+        ASSERT_TRUE(res.has_value());
+        EXPECT_EQ(res->query_total().get_quantity(), 1000000);
+        EXPECT_EQ(res->query_left().get_quantity(), 1000000);
+}
+
+TEST(OrderTest, Order1M1StockCreation)
+{
+        std::optional<llme::OrderId> id = llme::OrderId::create_id(42);        
+        ASSERT_TRUE(id.has_value());
+        llme::Quantity initial_quantity(1000001);
+        std::optional<llme::Price> price = llme::Price::create_price(1025);
+        ASSERT_TRUE(price.has_value()); 
+        std::optional<llme::Order> res = llme::Order::create_order(*id, initial_quantity, *price, llme::Order::Direction::BUY);
+        ASSERT_FALSE(res.has_value());
+}
