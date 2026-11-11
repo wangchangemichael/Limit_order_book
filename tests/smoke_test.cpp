@@ -310,3 +310,54 @@ TEST(OrderTest, OrderCompleteDeal) {
         EXPECT_EQ(order->query_total().get_quantity(), 100);
         EXPECT_EQ(order->query_left().get_quantity(), 0);
 }
+
+TEST(OrderTest, RejectZeroFill) {
+        std::optional<llme::OrderId> id = llme::OrderId::create_id(42);
+        ASSERT_TRUE(id.has_value());
+        std::optional<llme::Price> price = llme::Price::create_price(1025);
+        ASSERT_TRUE(price.has_value());
+        llme::Quantity initial_quantity(100);
+        std::optional<llme::Order> order =
+            llme::Order::create_order(*id, initial_quantity, *price, llme::Order::Direction::BUY);
+        ASSERT_TRUE(order.has_value());
+
+        llme::Quantity to_be_done_0(0);
+        bool fill_succeeded_0 = order->apply_fill(to_be_done_0);
+        EXPECT_FALSE(fill_succeeded_0);
+        EXPECT_EQ(order->query_total().get_quantity(), 100);
+        EXPECT_EQ(order->query_left().get_quantity(), 100);
+
+        EXPECT_EQ(order->query_id().id(), 42);
+        EXPECT_EQ(order->query_price().get_price(), 1025);
+        EXPECT_EQ(order->query_direction(), llme::Order::Direction::BUY);
+}
+
+TEST(OrderTest, RejectFillExceedingRemaining) {
+        std::optional<llme::OrderId> id = llme::OrderId::create_id(42);
+        ASSERT_TRUE(id.has_value());
+        std::optional<llme::Price> price = llme::Price::create_price(1025);
+        ASSERT_TRUE(price.has_value());
+        llme::Quantity initial_quantity(100);
+        std::optional<llme::Order> order =
+            llme::Order::create_order(*id, initial_quantity, *price, llme::Order::Direction::BUY);
+        ASSERT_TRUE(order.has_value());
+        llme::Quantity to_be_done_30(30);
+        bool fill_succeeded_30 = order->apply_fill(to_be_done_30);
+        ASSERT_TRUE(fill_succeeded_30);
+        EXPECT_EQ(order->query_total().get_quantity(), 100);
+        EXPECT_EQ(order->query_left().get_quantity(), 70);
+
+        EXPECT_EQ(order->query_id().id(), 42);
+        EXPECT_EQ(order->query_price().get_price(), 1025);
+        EXPECT_EQ(order->query_direction(), llme::Order::Direction::BUY);
+
+        llme::Quantity to_be_done_71(71);
+        bool fill_succeeded_71 = order->apply_fill(to_be_done_71);
+        EXPECT_FALSE(fill_succeeded_71);
+        EXPECT_EQ(order->query_total().get_quantity(), 100);
+        EXPECT_EQ(order->query_left().get_quantity(), 70);
+
+        EXPECT_EQ(order->query_id().id(), 42);
+        EXPECT_EQ(order->query_price().get_price(), 1025);
+        EXPECT_EQ(order->query_direction(), llme::Order::Direction::BUY);
+}
