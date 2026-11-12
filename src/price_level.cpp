@@ -55,3 +55,19 @@ bool llme::PriceLevel::cancel(llme::OrderId oid) {
         queue.erase(iter);
         return true;
 }
+
+bool llme::PriceLevel::apply_front_fill(llme::Quantity q)
+{
+    if (is_empty()) return false;
+    llme::Order front = queue.front();
+    llme::Quantity front_left = front.query_left();
+    llme::Quantity left_total_copy = left_total;
+    bool order_fill_succeeded = front.apply_fill(q);
+    if (!order_fill_succeeded) return false;
+    bool total_subtract_succeeded = left_total_copy.try_subtract(q);
+    if (!total_subtract_succeeded) return false;
+    if (front.query_left().get_quantity() == 0) queue.pop_front();
+    else queue.front() = front;
+    left_total = left_total_copy;
+    return true;
+}

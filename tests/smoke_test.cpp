@@ -1009,3 +1009,268 @@ TEST(PriceLevelTest, RejectDuplicatedCancel) {
         EXPECT_EQ(pl.query_price().get_price(), 1025);
         EXPECT_EQ(pl.query_direction(), llme::Order::Direction::BUY);
 }
+
+TEST(PriceLevelTest, RejectFillOnEmptyLevel) {
+    auto price = llme::Price::create_price(1025);
+    ASSERT_TRUE(price.has_value());
+
+    llme::PriceLevel level{*price, llme::Order::Direction::BUY};
+
+    EXPECT_FALSE(level.apply_front_fill(llme::Quantity{1}));
+
+    EXPECT_TRUE(level.is_empty());
+    EXPECT_EQ(level.query_order_number(), 0);
+    EXPECT_EQ(level.query_left().get_quantity(), 0);
+    EXPECT_FALSE(level.front_id().has_value());
+    EXPECT_EQ(level.query_price().get_price(), 1025);
+    EXPECT_EQ(level.query_direction(), llme::Order::Direction::BUY);
+}
+
+TEST(PriceLevelTest, RejectFillWith0Quantity)
+{
+    auto price = llme::Price::create_price(1025);
+    ASSERT_TRUE(price.has_value());
+
+    llme::PriceLevel pl{*price, llme::Order::Direction::BUY};
+
+        std::optional<llme::OrderId> id = llme::OrderId::create_id(90);
+        ASSERT_TRUE(id.has_value());
+        llme::Quantity initial_quantity(100);
+        std::optional<llme::Order> order =
+            llme::Order::create_order(*id, initial_quantity, *price, llme::Order::Direction::BUY);
+        ASSERT_TRUE(order.has_value());
+
+        bool insert_success = pl.insert(*order);
+        ASSERT_TRUE(insert_success);
+
+        bool front_fill_success = pl.apply_front_fill(llme::Quantity(0));
+
+        EXPECT_FALSE(front_fill_success);
+        auto front_id = pl.front_id();
+        ASSERT_TRUE(front_id.has_value());
+        EXPECT_EQ(*front_id, *id);
+
+        EXPECT_FALSE(pl.is_empty());
+        EXPECT_EQ(pl.query_left().get_quantity(), 100);
+        EXPECT_EQ(pl.query_order_number(), 1);
+        EXPECT_EQ(pl.query_price().get_price(), 1025);
+        EXPECT_EQ(pl.query_direction(), llme::Order::Direction::BUY);
+}
+
+
+
+TEST(PriceLevelTest, PartiallyFillFrontOrder) {
+    auto price = llme::Price::create_price(1025);
+    ASSERT_TRUE(price.has_value());
+
+    auto id_a = llme::OrderId::create_id(90);
+    auto id_b = llme::OrderId::create_id(10);
+    ASSERT_TRUE(id_a.has_value());
+    ASSERT_TRUE(id_b.has_value());
+
+    auto order_a = llme::Order::create_order(
+        *id_a, llme::Quantity{100}, *price, llme::Order::Direction::BUY);
+    auto order_b = llme::Order::create_order(
+        *id_b, llme::Quantity{50}, *price, llme::Order::Direction::BUY);
+    ASSERT_TRUE(order_a.has_value());
+    ASSERT_TRUE(order_b.has_value());
+
+    llme::PriceLevel level{*price, llme::Order::Direction::BUY};
+    ASSERT_TRUE(level.insert(*order_a));
+    ASSERT_TRUE(level.insert(*order_b));
+
+    ASSERT_TRUE(level.apply_front_fill(llme::Quantity{30}));
+
+    EXPECT_FALSE(level.is_empty());
+    EXPECT_EQ(level.query_order_number(), 2);
+    EXPECT_EQ(level.query_left().get_quantity(), 120);
+    EXPECT_EQ(level.query_price().get_price(), 1025);
+    EXPECT_EQ(level.query_direction(), llme::Order::Direction::BUY);
+
+    auto front_id = level.front_id();
+    ASSERT_TRUE(front_id.has_value());
+    EXPECT_EQ(*front_id, *id_a);
+}
+
+
+TEST(PriceLevelTest, FullyFillFrontOrder) {
+    auto price = llme::Price::create_price(1025);
+    ASSERT_TRUE(price.has_value());
+
+    auto id_a = llme::OrderId::create_id(90);
+    auto id_b = llme::OrderId::create_id(10);
+    ASSERT_TRUE(id_a.has_value());
+    ASSERT_TRUE(id_b.has_value());
+
+    auto order_a = llme::Order::create_order(
+        *id_a, llme::Quantity{100}, *price, llme::Order::Direction::BUY);
+    auto order_b = llme::Order::create_order(
+        *id_b, llme::Quantity{50}, *price, llme::Order::Direction::BUY);
+    ASSERT_TRUE(order_a.has_value());
+    ASSERT_TRUE(order_b.has_value());
+
+    llme::PriceLevel level{*price, llme::Order::Direction::BUY};
+    ASSERT_TRUE(level.insert(*order_a));
+    ASSERT_TRUE(level.insert(*order_b));
+
+    ASSERT_TRUE(level.apply_front_fill(llme::Quantity{100}));
+
+    EXPECT_FALSE(level.is_empty());
+    EXPECT_EQ(level.query_order_number(), 1);
+    EXPECT_EQ(level.query_left().get_quantity(), 50);
+    EXPECT_EQ(level.query_price().get_price(), 1025);
+    EXPECT_EQ(level.query_direction(), llme::Order::Direction::BUY);
+
+    auto front_id = level.front_id();
+    ASSERT_TRUE(front_id.has_value());
+    EXPECT_EQ(*front_id, *id_b);
+}
+
+
+TEST(PriceLevelTest, RejectFillExceedingFrontRemaining) {
+    auto price = llme::Price::create_price(1025);
+    ASSERT_TRUE(price.has_value());
+
+    auto id_a = llme::OrderId::create_id(90);
+    auto id_b = llme::OrderId::create_id(10);
+    ASSERT_TRUE(id_a.has_value());
+    ASSERT_TRUE(id_b.has_value());
+
+    auto order_a = llme::Order::create_order(
+        *id_a, llme::Quantity{100}, *price, llme::Order::Direction::BUY);
+    auto order_b = llme::Order::create_order(
+        *id_b, llme::Quantity{50}, *price, llme::Order::Direction::BUY);
+    ASSERT_TRUE(order_a.has_value());
+    ASSERT_TRUE(order_b.has_value());
+
+    llme::PriceLevel level{*price, llme::Order::Direction::BUY};
+    ASSERT_TRUE(level.insert(*order_a));
+    ASSERT_TRUE(level.insert(*order_b));
+
+    EXPECT_FALSE(level.apply_front_fill(llme::Quantity{120}));
+
+    EXPECT_FALSE(level.is_empty());
+    EXPECT_EQ(level.query_order_number(), 2);
+    EXPECT_EQ(level.query_left().get_quantity(), 150);
+    EXPECT_EQ(level.query_price().get_price(), 1025);
+    EXPECT_EQ(level.query_direction(), llme::Order::Direction::BUY);
+
+    auto front_id = level.front_id();
+    ASSERT_TRUE(front_id.has_value());
+    EXPECT_EQ(*front_id, *id_a);
+}
+
+
+
+TEST(PriceLevelTest, FillOrdersInFifoOrderUntilEmpty) {
+    auto price = llme::Price::create_price(1025);
+    ASSERT_TRUE(price.has_value());
+
+    auto id_a = llme::OrderId::create_id(90);
+    auto id_b = llme::OrderId::create_id(10);
+    ASSERT_TRUE(id_a.has_value());
+    ASSERT_TRUE(id_b.has_value());
+
+    auto order_a = llme::Order::create_order(
+        *id_a, llme::Quantity{100}, *price, llme::Order::Direction::BUY);
+    auto order_b = llme::Order::create_order(
+        *id_b, llme::Quantity{50}, *price, llme::Order::Direction::BUY);
+    ASSERT_TRUE(order_a.has_value());
+    ASSERT_TRUE(order_b.has_value());
+
+    llme::PriceLevel level{*price, llme::Order::Direction::BUY};
+    ASSERT_TRUE(level.insert(*order_a));
+    ASSERT_TRUE(level.insert(*order_b));
+
+    ASSERT_TRUE(level.apply_front_fill(llme::Quantity{30}));
+    EXPECT_EQ(level.query_order_number(), 2);
+    EXPECT_EQ(level.query_left().get_quantity(), 120);
+
+    auto front_id = level.front_id();
+    ASSERT_TRUE(front_id.has_value());
+    EXPECT_EQ(*front_id, *id_a);
+
+    ASSERT_TRUE(level.apply_front_fill(llme::Quantity{70}));
+    EXPECT_EQ(level.query_order_number(), 1);
+    EXPECT_EQ(level.query_left().get_quantity(), 50);
+
+    front_id = level.front_id();
+    ASSERT_TRUE(front_id.has_value());
+    EXPECT_EQ(*front_id, *id_b);
+
+    ASSERT_TRUE(level.apply_front_fill(llme::Quantity{50}));
+
+    EXPECT_TRUE(level.is_empty());
+    EXPECT_EQ(level.query_order_number(), 0);
+    EXPECT_EQ(level.query_left().get_quantity(), 0);
+    EXPECT_FALSE(level.front_id().has_value());
+    EXPECT_EQ(level.query_price().get_price(), 1025);
+    EXPECT_EQ(level.query_direction(), llme::Order::Direction::BUY);
+}
+
+TEST(PriceLevelTest, RejectFillAfterLevelIsCleared) {
+    auto price = llme::Price::create_price(1025);
+    ASSERT_TRUE(price.has_value());
+
+    auto id = llme::OrderId::create_id(90);
+    ASSERT_TRUE(id.has_value());
+
+    auto order = llme::Order::create_order(
+        *id, llme::Quantity{100}, *price, llme::Order::Direction::BUY);
+    ASSERT_TRUE(order.has_value());
+
+    llme::PriceLevel level{*price, llme::Order::Direction::BUY};
+    ASSERT_TRUE(level.insert(*order));
+    ASSERT_TRUE(level.apply_front_fill(llme::Quantity{100}));
+
+    ASSERT_TRUE(level.is_empty());
+    ASSERT_EQ(level.query_order_number(), 0);
+    ASSERT_EQ(level.query_left().get_quantity(), 0);
+    ASSERT_FALSE(level.front_id().has_value());
+
+    EXPECT_FALSE(level.apply_front_fill(llme::Quantity{1}));
+
+    EXPECT_TRUE(level.is_empty());
+    EXPECT_EQ(level.query_order_number(), 0);
+    EXPECT_EQ(level.query_left().get_quantity(), 0);
+    EXPECT_FALSE(level.front_id().has_value());
+    EXPECT_EQ(level.query_price().get_price(), 1025);
+    EXPECT_EQ(level.query_direction(), llme::Order::Direction::BUY);
+}
+
+TEST(PriceLevelTest, CancelFrontAfterPartialFill) {
+    auto price = llme::Price::create_price(1025);
+    ASSERT_TRUE(price.has_value());
+
+    auto id_a = llme::OrderId::create_id(90);
+    auto id_b = llme::OrderId::create_id(10);
+    ASSERT_TRUE(id_a.has_value());
+    ASSERT_TRUE(id_b.has_value());
+
+    auto order_a = llme::Order::create_order(
+        *id_a, llme::Quantity{100}, *price, llme::Order::Direction::BUY);
+    auto order_b = llme::Order::create_order(
+        *id_b, llme::Quantity{50}, *price, llme::Order::Direction::BUY);
+    ASSERT_TRUE(order_a.has_value());
+    ASSERT_TRUE(order_b.has_value());
+
+    llme::PriceLevel level{*price, llme::Order::Direction::BUY};
+    ASSERT_TRUE(level.insert(*order_a));
+    ASSERT_TRUE(level.insert(*order_b));
+
+    ASSERT_TRUE(level.apply_front_fill(llme::Quantity{30}));
+    EXPECT_EQ(level.query_left().get_quantity(), 120);
+    EXPECT_EQ(level.query_order_number(), 2);
+
+    ASSERT_TRUE(level.cancel(*id_a));
+
+    EXPECT_FALSE(level.is_empty());
+    EXPECT_EQ(level.query_order_number(), 1);
+    EXPECT_EQ(level.query_left().get_quantity(), 50);
+    EXPECT_EQ(level.query_price().get_price(), 1025);
+    EXPECT_EQ(level.query_direction(), llme::Order::Direction::BUY);
+
+    auto front_id = level.front_id();
+    ASSERT_TRUE(front_id.has_value());
+    EXPECT_EQ(*front_id, *id_b);
+}
