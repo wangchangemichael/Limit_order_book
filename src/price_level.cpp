@@ -41,3 +41,17 @@ std::optional<llme::OrderId> llme::PriceLevel::front_id() const {
                 return std::nullopt;
         return queue.front().query_id();
 }
+
+bool llme::PriceLevel::cancel(llme::OrderId oid) {
+        std::list<llme::Order>::iterator iter =
+            std::find_if(queue.begin(), queue.end(),
+                         [&oid](const llme::Order &o) { return o.query_id() == oid; });
+        if (iter == queue.end())
+                return false;
+
+        bool cancel_succeeded = left_total.try_subtract(iter->query_left());
+        if (!cancel_succeeded)
+                return false;
+        queue.erase(iter);
+        return true;
+}

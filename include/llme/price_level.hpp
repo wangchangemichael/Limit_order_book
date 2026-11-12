@@ -19,6 +19,7 @@ class PriceLevel {
         bool is_empty() const;
         bool insert(const llme::Order &);
         std::optional<llme::OrderId> front_id() const;
+        bool cancel(llme::OrderId);
 
       private:
         llme::Price limited_price;
