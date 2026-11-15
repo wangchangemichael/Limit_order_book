@@ -1,5 +1,6 @@
 #include "llme/price_level.hpp"
 #include <algorithm>
+#include <stdexcept>
 
 llme::PriceLevel::PriceLevel(llme::Price p, llme::Order::Direction d)
     : limited_price(p), queue(), left_total(0), direction(d) {}
@@ -42,32 +43,39 @@ std::optional<llme::OrderId> llme::PriceLevel::front_id() const {
         return queue.front().query_id();
 }
 
-bool llme::PriceLevel::cancel(llme::OrderId oid) {
+std::optional<llme::Quantity> llme::PriceLevel::cancel(llme::OrderId oid) {
         std::list<llme::Order>::iterator iter =
             std::find_if(queue.begin(), queue.end(),
                          [&oid](const llme::Order &o) { return o.query_id() == oid; });
         if (iter == queue.end())
-                return false;
+                return std::nullopt;
 
         bool cancel_succeeded = left_total.try_subtract(iter->query_left());
         if (!cancel_succeeded)
-                return false;
+                throw std::logic_error("The quantity invariant is not conserved during cancel!");
+                
+        llme::Quantity left_copy = iter->query_left();
         queue.erase(iter);
+        return left_copy;
+}
+
+bool llme::PriceLevel::apply_front_fill(llme::Quantity q) {
+        if (is_empty())
+                return false;
+        llme::Order front = queue.front();
+        llme::Quantity front_left = front.query_left();
+        llme::Quantity left_total_copy = left_total;
+        bool order_fill_succeeded = front.apply_fill(q);
+        if (!order_fill_succeeded)
+                return false;
+        bool total_subtract_succeeded = left_total_copy.try_subtract(q);
+        if (!total_subtract_succeeded)
+                return false;
+        if (front.query_left().get_quantity() == 0)
+                queue.pop_front();
+        else
+                queue.front() = front;
+        left_total = left_total_copy;
         return true;
 }
 
-bool llme::PriceLevel::apply_front_fill(llme::Quantity q)
-{
-    if (is_empty()) return false;
-    llme::Order front = queue.front();
-    llme::Quantity front_left = front.query_left();
-    llme::Quantity left_total_copy = left_total;
-    bool order_fill_succeeded = front.apply_fill(q);
-    if (!order_fill_succeeded) return false;
-    bool total_subtract_succeeded = left_total_copy.try_subtract(q);
-    if (!total_subtract_succeeded) return false;
-    if (front.query_left().get_quantity() == 0) queue.pop_front();
-    else queue.front() = front;
-    left_total = left_total_copy;
-    return true;
-}

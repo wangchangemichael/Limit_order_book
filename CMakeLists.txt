@@ -63,6 +63,8 @@ target_sources(llme_core PRIVATE
     src/quantity.cpp
     src/order.cpp
     src/price_level.cpp
+    src/order_command.cpp
+    src/command_processing.cpp
 )
 target_include_directories(llme_core PUBLIC include)
 target_link_libraries(llme_core PRIVATE llme_build_options)
