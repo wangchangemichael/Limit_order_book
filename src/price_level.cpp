@@ -1,5 +1,6 @@
 #include "llme/price_level.hpp"
 #include <algorithm>
+#include <iterator>
 #include <stdexcept>
 
 llme::PriceLevel::PriceLevel(llme::Price p, llme::Order::Direction d)
@@ -53,7 +54,7 @@ std::optional<llme::Quantity> llme::PriceLevel::cancel(llme::OrderId oid) {
         bool cancel_succeeded = left_total.try_subtract(iter->query_left());
         if (!cancel_succeeded)
                 throw std::logic_error("The quantity invariant is not conserved during cancel!");
-                
+
         llme::Quantity left_copy = iter->query_left();
         queue.erase(iter);
         return left_copy;
@@ -63,7 +64,6 @@ bool llme::PriceLevel::apply_front_fill(llme::Quantity q) {
         if (is_empty())
                 return false;
         llme::Order front = queue.front();
-        llme::Quantity front_left = front.query_left();
         llme::Quantity left_total_copy = left_total;
         bool order_fill_succeeded = front.apply_fill(q);
         if (!order_fill_succeeded)
@@ -79,3 +79,18 @@ bool llme::PriceLevel::apply_front_fill(llme::Quantity q) {
         return true;
 }
 
+llme::PriceLevel::OrderHandle::OrderHandle(std::list<llme::Order>::iterator it) : iter(it) {}
+
+std::optional<llme::PriceLevel::OrderHandle>
+llme::PriceLevel::insert_with_handle(const llme::Order &o) {
+        bool insert_res = insert(o);
+        if (!insert_res)
+                return std::nullopt;
+        std::list<llme::Order>::iterator it = std::prev(queue.end());
+        OrderHandle oh{it};
+        return oh;
+}
+
+llme::OrderId llme::PriceLevel::OrderHandle::id() const { return iter->query_id(); }
+
+llme::Quantity llme::PriceLevel::OrderHandle::left() const { return iter->query_left(); }

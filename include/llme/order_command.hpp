@@ -5,8 +5,8 @@
 #include "llme/order_id.hpp"
 #include "llme/price.hpp"
 #include "llme/quantity.hpp"
-#include <variant>
 #include <cstdint>
+#include <variant>
 
 namespace llme {
 struct AddLimitCommand {

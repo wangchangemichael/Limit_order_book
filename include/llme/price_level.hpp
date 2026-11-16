@@ -11,6 +11,17 @@ namespace llme {
 class PriceLevel {
       public:
         PriceLevel(llme::Price, llme::Order::Direction);
+        class OrderHandle {
+                friend class PriceLevel;
+
+              public:
+                llme::OrderId id() const;
+                llme::Quantity left() const;
+
+              private:
+                std::list<llme::Order>::iterator iter;
+                explicit OrderHandle(std::list<llme::Order>::iterator);
+        };
 
         llme::Price query_price() const;
         llme::Order::Direction query_direction() const;
@@ -21,6 +32,7 @@ class PriceLevel {
         std::optional<llme::OrderId> front_id() const;
         std::optional<llme::Quantity> cancel(llme::OrderId);
         bool apply_front_fill(llme::Quantity);
+        std::optional<OrderHandle> insert_with_handle(const llme::Order &);
 
       private:
         llme::Price limited_price;
