@@ -1,0 +1,288 @@
+#include "llme/order_book.hpp"
+#include <cstdint>
+#include <limits>
+#include <stdexcept>
+
+std::size_t llme::OrderIdHash::operator()(const llme::OrderId &orderid) const {
+        return std::hash<std::uint64_t>{}(orderid.id());
+}
+
+std::optional<llme::Price> llme::OrderBook::best_bid() const {
+        if (bid_side.empty())
+                return std::nullopt;
+        return bid_side.begin()->first;
+}
+
+std::optional<llme::Price> llme::OrderBook::best_ask() const {
+        if (ask_side.empty())
+                return std::nullopt;
+        return ask_side.begin()->first;
+}
+
+std::pair<llme::PriceLevel &, bool>
+llme::OrderBook::find_or_create_level(llme::Price p, llme::Order::Direction direction) {
+        if (direction == llme::Order::Direction::BUY) {
+                auto [it, created] = bid_side.try_emplace(p, p, direction);
+                return std::pair<llme::PriceLevel &, bool>(it->second, created);
+        } else {
+                auto [it, created] = ask_side.try_emplace(p, p, direction);
+                return std::pair<llme::PriceLevel &, bool>(it->second, created);
+        }
+}
+
+void llme::OrderBook::level_cleaning(llme::Order::Direction direction, llme::Price p) {
+
+        if (direction == llme::Order::Direction::BUY) {
+                auto iter = bid_side.find(p);
+                if (iter == bid_side.end())
+                        throw std::logic_error(
+                            "Can't find Order with corresponding direction and price!");
+                if (!(iter->second.is_empty()))
+                        throw std::logic_error("Deleting level while it is not empty!");
+                bid_side.erase(iter);
+        } else {
+                auto iter = ask_side.find(p);
+                if (iter == ask_side.end())
+                        throw std::logic_error(
+                            "Can't find Order with corresponding direction and price!");
+                if (!(iter->second.is_empty()))
+                        throw std::logic_error("Deleting level while it is not empty!");
+                ask_side.erase(iter);
+        }
+}
+
+bool llme::OrderBook::rest_order(const llme::Order &order) {
+        if (order.query_left().get_quantity() == 0)
+                return false;
+        llme::Price p = order.query_price();
+        llme::Order::Direction direction = order.query_direction();
+
+        auto [level, created] = find_or_create_level(p, direction);
+        std::optional<llme::PriceLevel::OrderHandle> handle;
+        try {
+                handle = level.insert_with_handle(order);
+        } catch (...) {
+                if (created)
+                        level_cleaning(direction, p);
+                throw;
+        }
+
+        if (!handle.has_value()) {
+                if (created)
+                        level_cleaning(direction, p);
+                return false;
+        }
+
+        OrderLocation location{direction, p, *handle};
+        llme::OrderId id = order.query_id();
+
+        bool emplaced;
+        try {
+
+                auto res = order_location_index.try_emplace(id, location);
+                emplaced = res.second;
+        } catch (...) {
+                level.cancel(*handle);
+                if (created)
+                        level_cleaning(direction, p);
+                throw;
+        }
+
+        if (!emplaced) {
+                level.cancel(*handle);
+                if (created)
+                        level_cleaning(direction, p);
+                return false;
+        }
+        return true;
+}
+
+bool llme::OrderBook::contains(llme::OrderId order_id) const {
+        auto iter = order_location_index.find(order_id);
+        if (iter == order_location_index.end())
+                return false;
+        return true;
+}
+
+std::optional<llme::Quantity> llme::OrderBook::remaining_quantity(llme::OrderId order_id) const {
+
+        auto iter = order_location_index.find(order_id);
+        if (iter == order_location_index.end())
+                return std::nullopt;
+
+        llme::OrderLocation location = iter->second;
+
+        return location.handle.left();
+}
+
+std::optional<llme::Quantity> llme::OrderBook::cancel(llme::OrderId order_id) {
+        auto index_iter = order_location_index.find(order_id);
+        if (index_iter == order_location_index.end())
+                return std::nullopt;
+        llme::OrderLocation location = index_iter->second;
+        llme::PriceLevel::OrderHandle handle = location.handle;
+        llme::Order::Direction direction = location.direction;
+        llme::Price p = location.price;
+        llme::PriceLevel *level_ptr;
+        if (direction == llme::Order::Direction::BUY) {
+                auto level_iter = bid_side.find(p);
+                if (level_iter == bid_side.end())
+                        throw std::logic_error("Id present in index but not in side");
+                level_ptr = &(level_iter->second);
+        } else {
+
+                auto level_iter = ask_side.find(p);
+                if (level_iter == ask_side.end())
+                        throw std::logic_error("Id present in index but not in side");
+                level_ptr = &(level_iter->second);
+        }
+
+        llme::Quantity cancel_res = level_ptr->cancel(handle);
+        order_location_index.erase(order_id);
+        if (level_ptr->is_empty()) {
+                level_cleaning(direction, p);
+        }
+        return cancel_res;
+}
+
+void llme::OrderBook::append_event(std::vector<llme::Event> &event_vec, std::uint64_t input_seq,
+                                   llme::EventPayload payload) {
+        if (next_event_seq == std::numeric_limits<std::uint64_t>::max())
+                throw std::overflow_error("event_seq exceedes uint64_t maximum!");
+        event_vec.emplace_back(input_seq, next_event_seq, payload);
+        ++next_event_seq;
+}
+
+std::vector<llme::Event>
+llme::OrderBook::add_limit(const llme::AddLimitCommand &add_command,
+                           std::uint64_t input_seq) { // not whole rollback while failed I might
+                                                      // edit it to whole rollback in the future
+        std::vector<llme::Event> events;
+
+        if (add_command.quantity.get_quantity() > 1000000 ||
+            add_command.quantity.get_quantity() == 0) {
+                append_event(
+                    events, input_seq,
+                    llme::OrderRejected{add_command.id, llme::Failure::ORDER_INVALID_QUANTITY});
+                return events;
+        }
+
+        auto iter = accepted_id.find(add_command.id);
+        if (iter != accepted_id.end()) {
+                append_event(events, input_seq,
+                             llme::OrderRejected{add_command.id, llme::Failure::ID_IN_HISTORY});
+                return events;
+        }
+
+        std::optional<llme::Order> order = llme::Order::create_order(
+            add_command.id, add_command.quantity, add_command.price, add_command.direction);
+        if (!order.has_value())
+                throw std::logic_error("Order::create_order fails");
+        append_event(events, input_seq,
+                     llme::OrderAccepted{add_command.id, add_command.direction, add_command.price,
+                                         add_command.quantity});
+        if (order->query_direction() == llme::Order::Direction::BUY) {
+                while (order->query_left().get_quantity() > 0) {
+                        auto best_price = best_ask();
+                        if (best_price.has_value()) {
+                                llme::Price limited_price = order->query_price();
+                                if ((limited_price > *best_price) ||
+                                    (limited_price == *best_price)) {
+                                        llme::PriceLevel *level_ptr = &(ask_side.begin()->second);
+                                        auto rest_id = level_ptr->front_id();
+                                        if (!rest_id.has_value())
+                                                throw std::logic_error(
+                                                    "The Mathicing id is not found");
+                                        auto rest_left = remaining_quantity(*rest_id);
+                                        if (!rest_left.has_value())
+                                                throw std::logic_error("The front rest order lack "
+                                                                       "active index record");
+                                        llme::Quantity aggressor_left = order->query_left();
+                                        llme::Quantity to_fill = aggressor_left < *rest_left
+                                                                     ? aggressor_left
+                                                                     : *rest_left;
+                                        llme::Order order_copy = *order;
+                                        bool order_fill_res = order_copy.apply_fill(to_fill);
+                                        if (!order_fill_res)
+                                                throw std::logic_error("Order fill failed!");
+                                        bool level_fill_res = level_ptr->apply_front_fill(to_fill);
+                                        if (!level_fill_res)
+                                                throw std::logic_error("Level fill failed!");
+                                        if (to_fill == *rest_left) {
+                                                order_location_index.erase(*rest_id);
+                                        }
+                                        if (level_ptr->is_empty())
+                                                level_cleaning(llme::Order::Direction::SELL,
+                                                               *best_price);
+                                        *order = order_copy;
+                                        append_event(events, input_seq,
+                                                     llme::TradeExecuted{add_command.id, *rest_id,
+                                                                         *best_price, to_fill,
+                                                                         add_command.direction});
+                                } else {
+                                        break;
+                                }
+                        } else {
+                                break;
+                        }
+                }
+
+        } else {
+                while (order->query_left().get_quantity() > 0) {
+                        auto best_price = best_bid();
+                        if (best_price.has_value()) {
+                                llme::Price limited_price = order->query_price();
+                                if ((limited_price < *best_price) ||
+                                    (order->query_price() == *best_price)) {
+                                        llme::PriceLevel *level_ptr = &(bid_side.begin()->second);
+                                        auto rest_id = level_ptr->front_id();
+                                        if (!rest_id.has_value())
+                                                throw std::logic_error(
+                                                    "The Mathicing id is not found");
+                                        auto rest_left = remaining_quantity(*rest_id);
+                                        if (!rest_left.has_value())
+                                                throw std::logic_error("The front rest order lack "
+                                                                       "active index record");
+                                        llme::Quantity aggressor_left = order->query_left();
+                                        llme::Quantity to_fill = aggressor_left < *rest_left
+                                                                     ? aggressor_left
+                                                                     : *rest_left;
+                                        llme::Order order_copy = *order;
+                                        bool order_fill_res = order_copy.apply_fill(to_fill);
+                                        if (!order_fill_res)
+                                                throw std::logic_error("Order fill failed!");
+                                        bool level_fill_res = level_ptr->apply_front_fill(to_fill);
+                                        if (!level_fill_res)
+                                                throw std::logic_error("Level fill failed!");
+                                        if (to_fill == *rest_left) {
+                                                order_location_index.erase(*rest_id);
+                                        }
+                                        if (level_ptr->is_empty())
+                                                level_cleaning(llme::Order::Direction::BUY,
+                                                               *best_price);
+                                        *order = order_copy;
+                                        append_event(events, input_seq,
+                                                     llme::TradeExecuted{add_command.id, *rest_id,
+                                                                         *best_price, to_fill,
+                                                                         add_command.direction});
+                                } else {
+                                        break;
+                                }
+                        } else {
+                                break;
+                        }
+                }
+        }
+        if (order->query_left().get_quantity() > 0) {
+                bool rest_res = rest_order(*order);
+                if (!rest_res)
+                        throw std::logic_error("Order failed to be rested!");
+                append_event(events, input_seq,
+                             llme::OrderRested{add_command.id, add_command.direction,
+                                               add_command.price, order->query_left()});
+        }
+        auto [history_iter, created] = accepted_id.emplace(add_command.id);
+        if (!created)
+                throw std::logic_error("History adding failed");
+        return events;
+}

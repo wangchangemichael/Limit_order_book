@@ -31,6 +31,7 @@ class PriceLevel {
         bool insert(const llme::Order &);
         std::optional<llme::OrderId> front_id() const;
         std::optional<llme::Quantity> cancel(llme::OrderId);
+        llme::Quantity cancel(OrderHandle);
         bool apply_front_fill(llme::Quantity);
         std::optional<OrderHandle> insert_with_handle(const llme::Order &);
 

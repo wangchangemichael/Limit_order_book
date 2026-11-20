@@ -94,3 +94,14 @@ llme::PriceLevel::insert_with_handle(const llme::Order &o) {
 llme::OrderId llme::PriceLevel::OrderHandle::id() const { return iter->query_id(); }
 
 llme::Quantity llme::PriceLevel::OrderHandle::left() const { return iter->query_left(); }
+
+llme::Quantity llme::PriceLevel::cancel(llme::PriceLevel::OrderHandle oh) {
+        auto iter = oh.iter;
+        bool cancel_succeeded = left_total.try_subtract(iter->query_left());
+        if (!cancel_succeeded)
+                throw std::logic_error("The quantity invariant is not conserved during cancel!");
+
+        llme::Quantity left_copy = iter->query_left();
+        queue.erase(iter);
+        return left_copy;
+}
