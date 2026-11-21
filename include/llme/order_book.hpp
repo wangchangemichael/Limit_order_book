@@ -27,6 +27,17 @@ struct OrderIdHash {
         std::size_t operator()(const llme::OrderId &) const;
 };
 
+struct LevelSnapshot {
+        llme::Price price;
+        llme::Quantity aggregate_left;
+        std::size_t number_of_active_orders;
+};
+
+struct BookSnapshot {
+        std::vector<LevelSnapshot> bid_snapshot;
+        std::vector<LevelSnapshot> ask_snapshot;
+};
+
 class OrderBook {
       public:
         OrderBook() = default;
@@ -43,6 +54,10 @@ class OrderBook {
         std::optional<llme::Quantity> remaining_quantity(llme::OrderId) const;
         std::optional<llme::Quantity> cancel(llme::OrderId);
         std::vector<llme::Event> add_limit(const llme::AddLimitCommand &, std::uint64_t);
+
+        llme::BookSnapshot snapshot(std::size_t depth) const;
+
+        bool is_empty() const;
 
       private:
         std::map<llme::Price, llme::PriceLevel, std::greater<llme::Price>> bid_side;

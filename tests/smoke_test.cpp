@@ -2622,7 +2622,6 @@ TEST(OrderBookTest, BuyMatchesAtExactLimit) {
         EXPECT_EQ(*best_ask, *price);
 }
 
-
 TEST(OrderBookTest, SellMatchesAtExactLimitAndRestsRemaining) {
         llme::OrderBook book;
 
@@ -2805,1209 +2804,1769 @@ TEST(OrderBookTest, SellOneTickAboveBidDoesNotTrade) {
         EXPECT_TRUE(*best_bid < *best_ask);
 }
 
-
 TEST(OrderBookTest, BuyTradesAtRestingAskPrice) {
-    llme::OrderBook book;
-    auto maker_id = llme::OrderId::create_id(90);
-    auto taker_id = llme::OrderId::create_id(10);
-    auto ask_price = llme::Price::create_price(1000);
-    auto buy_limit = llme::Price::create_price(1010);
-    ASSERT_TRUE(maker_id.has_value());
-    ASSERT_TRUE(taker_id.has_value());
-    ASSERT_TRUE(ask_price.has_value());
-    ASSERT_TRUE(buy_limit.has_value());
-
-    auto initial = book.add_limit(
-        {*maker_id, *ask_price, llme::Quantity{100},
-         llme::Order::Direction::SELL}, 1);
-    ASSERT_EQ(initial.size(), 2);
-
-    auto events = book.add_limit(
-        {*taker_id, *buy_limit, llme::Quantity{100},
-         llme::Order::Direction::BUY}, 2);
-
-    ASSERT_EQ(events.size(), 2);
-    auto* accepted = std::get_if<llme::OrderAccepted>(&events[0].payload);
-    auto* trade = std::get_if<llme::TradeExecuted>(&events[1].payload);
-    ASSERT_NE(accepted, nullptr);
-    ASSERT_NE(trade, nullptr);
-
-    EXPECT_EQ(accepted->order_id, *taker_id);
-    EXPECT_EQ(accepted->price, *buy_limit);
-    EXPECT_EQ(accepted->direction, llme::Order::Direction::BUY);
-    EXPECT_EQ(accepted->original_quantity.get_quantity(), 100);
-
-    EXPECT_EQ(trade->aggressor_id, *taker_id);
-    EXPECT_EQ(trade->resting_id, *maker_id);
-    EXPECT_EQ(trade->price, *ask_price);
-    EXPECT_EQ(trade->deal_quantity.get_quantity(), 100);
-    EXPECT_EQ(trade->aggressor_direction, llme::Order::Direction::BUY);
-    EXPECT_EQ(events[0].input_seq, 2);
-    EXPECT_EQ(events[1].input_seq, 2);
-    EXPECT_EQ(events[0].event_seq, 3);
-    EXPECT_EQ(events[1].event_seq, 4);
-
-    EXPECT_FALSE(book.contains(*maker_id));
-    EXPECT_FALSE(book.contains(*taker_id));
-    EXPECT_FALSE(book.remaining_quantity(*maker_id).has_value());
-    EXPECT_FALSE(book.remaining_quantity(*taker_id).has_value());
-    EXPECT_FALSE(book.best_bid().has_value());
-    EXPECT_FALSE(book.best_ask().has_value());
-}
-
-TEST(OrderBookTest, SellTradesAtRestingBidPrice) {
-    llme::OrderBook book;
-    auto maker_id = llme::OrderId::create_id(90);
-    auto taker_id = llme::OrderId::create_id(10);
-    auto bid_price = llme::Price::create_price(1000);
-    auto sell_limit = llme::Price::create_price(990);
-    ASSERT_TRUE(maker_id.has_value());
-    ASSERT_TRUE(taker_id.has_value());
-    ASSERT_TRUE(bid_price.has_value());
-    ASSERT_TRUE(sell_limit.has_value());
-
-    auto initial = book.add_limit(
-        {*maker_id, *bid_price, llme::Quantity{100},
-         llme::Order::Direction::BUY}, 1);
-    ASSERT_EQ(initial.size(), 2);
-
-    auto events = book.add_limit(
-        {*taker_id, *sell_limit, llme::Quantity{100},
-         llme::Order::Direction::SELL}, 2);
-
-    ASSERT_EQ(events.size(), 2);
-    auto* accepted = std::get_if<llme::OrderAccepted>(&events[0].payload);
-    auto* trade = std::get_if<llme::TradeExecuted>(&events[1].payload);
-    ASSERT_NE(accepted, nullptr);
-    ASSERT_NE(trade, nullptr);
-
-    EXPECT_EQ(accepted->order_id, *taker_id);
-    EXPECT_EQ(accepted->price, *sell_limit);
-    EXPECT_EQ(accepted->direction, llme::Order::Direction::SELL);
-    EXPECT_EQ(accepted->original_quantity.get_quantity(), 100);
-
-    EXPECT_EQ(trade->aggressor_id, *taker_id);
-    EXPECT_EQ(trade->resting_id, *maker_id);
-    EXPECT_EQ(trade->price, *bid_price);
-    EXPECT_EQ(trade->deal_quantity.get_quantity(), 100);
-    EXPECT_EQ(trade->aggressor_direction, llme::Order::Direction::SELL);
-    EXPECT_EQ(events[0].input_seq, 2);
-    EXPECT_EQ(events[1].input_seq, 2);
-    EXPECT_EQ(events[0].event_seq, 3);
-    EXPECT_EQ(events[1].event_seq, 4);
-
-    EXPECT_FALSE(book.contains(*maker_id));
-    EXPECT_FALSE(book.contains(*taker_id));
-    EXPECT_FALSE(book.remaining_quantity(*maker_id).has_value());
-    EXPECT_FALSE(book.remaining_quantity(*taker_id).has_value());
-    EXPECT_FALSE(book.best_bid().has_value());
-    EXPECT_FALSE(book.best_ask().has_value());
-}
-
-TEST(OrderBookTest, BuyPreservesAskFifoAfterPartialFill) {
-    llme::OrderBook book;
-    auto id_a = llme::OrderId::create_id(90);
-    auto id_b = llme::OrderId::create_id(10);
-    auto id_c = llme::OrderId::create_id(20);
-    auto id_d = llme::OrderId::create_id(30);
-    auto price = llme::Price::create_price(1000);
-    ASSERT_TRUE(id_a.has_value());
-    ASSERT_TRUE(id_b.has_value());
-    ASSERT_TRUE(id_c.has_value());
-    ASSERT_TRUE(id_d.has_value());
-    ASSERT_TRUE(price.has_value());
-
-    auto added_a = book.add_limit(
-        {*id_a, *price, llme::Quantity{100}, llme::Order::Direction::SELL}, 1);
-    auto added_b = book.add_limit(
-        {*id_b, *price, llme::Quantity{50}, llme::Order::Direction::SELL}, 2);
-    ASSERT_EQ(added_a.size(), 2);
-    ASSERT_EQ(added_b.size(), 2);
-
-    auto first = book.add_limit(
-        {*id_c, *price, llme::Quantity{40}, llme::Order::Direction::BUY}, 3);
-    ASSERT_EQ(first.size(), 2);
-    ASSERT_TRUE(std::holds_alternative<llme::OrderAccepted>(first[0].payload));
-    auto* first_trade = std::get_if<llme::TradeExecuted>(&first[1].payload);
-    ASSERT_NE(first_trade, nullptr);
-    EXPECT_EQ(first_trade->aggressor_id, *id_c);
-    EXPECT_EQ(first_trade->resting_id, *id_a);
-    EXPECT_EQ(first_trade->price, *price);
-    EXPECT_EQ(first_trade->deal_quantity.get_quantity(), 40);
-    EXPECT_EQ(first_trade->aggressor_direction, llme::Order::Direction::BUY);
-    EXPECT_EQ(first[0].input_seq, 3);
-    EXPECT_EQ(first[1].input_seq, 3);
-    EXPECT_EQ(first[0].event_seq, 5);
-    EXPECT_EQ(first[1].event_seq, 6);
-
-    auto a_remaining = book.remaining_quantity(*id_a);
-    auto b_remaining = book.remaining_quantity(*id_b);
-    ASSERT_TRUE(a_remaining.has_value());
-    ASSERT_TRUE(b_remaining.has_value());
-    EXPECT_EQ(a_remaining->get_quantity(), 60);
-    EXPECT_EQ(b_remaining->get_quantity(), 50);
-    EXPECT_FALSE(book.contains(*id_c));
-
-    auto second = book.add_limit(
-        {*id_d, *price, llme::Quantity{80}, llme::Order::Direction::BUY}, 4);
-    ASSERT_EQ(second.size(), 3);
-    ASSERT_TRUE(std::holds_alternative<llme::OrderAccepted>(second[0].payload));
-    auto* trade_a = std::get_if<llme::TradeExecuted>(&second[1].payload);
-    auto* trade_b = std::get_if<llme::TradeExecuted>(&second[2].payload);
-    ASSERT_NE(trade_a, nullptr);
-    ASSERT_NE(trade_b, nullptr);
-
-    EXPECT_EQ(trade_a->aggressor_id, *id_d);
-    EXPECT_EQ(trade_a->resting_id, *id_a);
-    EXPECT_EQ(trade_a->deal_quantity.get_quantity(), 60);
-    EXPECT_EQ(trade_a->price, *price);
-    EXPECT_EQ(trade_a->aggressor_direction, llme::Order::Direction::BUY);
-    EXPECT_EQ(trade_b->aggressor_id, *id_d);
-    EXPECT_EQ(trade_b->resting_id, *id_b);
-    EXPECT_EQ(trade_b->deal_quantity.get_quantity(), 20);
-    EXPECT_EQ(trade_b->price, *price);
-    EXPECT_EQ(trade_b->aggressor_direction, llme::Order::Direction::BUY);
-    EXPECT_EQ(trade_a->deal_quantity.get_quantity() +
-                  trade_b->deal_quantity.get_quantity(), 80);
-
-    for (std::size_t i = 0; i < second.size(); ++i) {
-        EXPECT_EQ(second[i].input_seq, 4);
-        EXPECT_EQ(second[i].event_seq, 7 + i);
-    }
-
-    EXPECT_FALSE(book.contains(*id_a));
-    EXPECT_FALSE(book.remaining_quantity(*id_a).has_value());
-    EXPECT_FALSE(book.contains(*id_c));
-    EXPECT_FALSE(book.contains(*id_d));
-    EXPECT_FALSE(book.remaining_quantity(*id_d).has_value());
-    EXPECT_TRUE(book.contains(*id_b));
-    b_remaining = book.remaining_quantity(*id_b);
-    ASSERT_TRUE(b_remaining.has_value());
-    EXPECT_EQ(b_remaining->get_quantity(), 30);
-
-    EXPECT_FALSE(book.best_bid().has_value());
-    auto best_ask = book.best_ask();
-    ASSERT_TRUE(best_ask.has_value());
-    EXPECT_EQ(*best_ask, *price);
-
-    auto canceled = book.cancel(*id_b);
-    ASSERT_TRUE(canceled.has_value());
-    EXPECT_EQ(canceled->get_quantity(), 30);
-    EXPECT_FALSE(book.best_ask().has_value());
-    EXPECT_FALSE(book.contains(*id_b));
-}
-
-TEST(OrderBookTest, SellPreservesBidFifoAfterPartialFill) {
-    llme::OrderBook book;
-    auto id_a = llme::OrderId::create_id(90);
-    auto id_b = llme::OrderId::create_id(10);
-    auto id_c = llme::OrderId::create_id(20);
-    auto id_d = llme::OrderId::create_id(30);
-    auto price = llme::Price::create_price(1000);
-    ASSERT_TRUE(id_a.has_value());
-    ASSERT_TRUE(id_b.has_value());
-    ASSERT_TRUE(id_c.has_value());
-    ASSERT_TRUE(id_d.has_value());
-    ASSERT_TRUE(price.has_value());
-
-    auto added_a = book.add_limit(
-        {*id_a, *price, llme::Quantity{100}, llme::Order::Direction::BUY}, 1);
-    auto added_b = book.add_limit(
-        {*id_b, *price, llme::Quantity{50}, llme::Order::Direction::BUY}, 2);
-    ASSERT_EQ(added_a.size(), 2);
-    ASSERT_EQ(added_b.size(), 2);
-
-    auto first = book.add_limit(
-        {*id_c, *price, llme::Quantity{40}, llme::Order::Direction::SELL}, 3);
-    ASSERT_EQ(first.size(), 2);
-    ASSERT_TRUE(std::holds_alternative<llme::OrderAccepted>(first[0].payload));
-    auto* first_trade = std::get_if<llme::TradeExecuted>(&first[1].payload);
-    ASSERT_NE(first_trade, nullptr);
-    EXPECT_EQ(first_trade->aggressor_id, *id_c);
-    EXPECT_EQ(first_trade->resting_id, *id_a);
-    EXPECT_EQ(first_trade->price, *price);
-    EXPECT_EQ(first_trade->deal_quantity.get_quantity(), 40);
-    EXPECT_EQ(first_trade->aggressor_direction, llme::Order::Direction::SELL);
-    EXPECT_EQ(first[0].input_seq, 3);
-    EXPECT_EQ(first[1].input_seq, 3);
-    EXPECT_EQ(first[0].event_seq, 5);
-    EXPECT_EQ(first[1].event_seq, 6);
-
-    auto a_remaining = book.remaining_quantity(*id_a);
-    auto b_remaining = book.remaining_quantity(*id_b);
-    ASSERT_TRUE(a_remaining.has_value());
-    ASSERT_TRUE(b_remaining.has_value());
-    EXPECT_EQ(a_remaining->get_quantity(), 60);
-    EXPECT_EQ(b_remaining->get_quantity(), 50);
-    EXPECT_FALSE(book.contains(*id_c));
-
-    auto second = book.add_limit(
-        {*id_d, *price, llme::Quantity{80}, llme::Order::Direction::SELL}, 4);
-    ASSERT_EQ(second.size(), 3);
-    ASSERT_TRUE(std::holds_alternative<llme::OrderAccepted>(second[0].payload));
-    auto* trade_a = std::get_if<llme::TradeExecuted>(&second[1].payload);
-    auto* trade_b = std::get_if<llme::TradeExecuted>(&second[2].payload);
-    ASSERT_NE(trade_a, nullptr);
-    ASSERT_NE(trade_b, nullptr);
-
-    EXPECT_EQ(trade_a->aggressor_id, *id_d);
-    EXPECT_EQ(trade_a->resting_id, *id_a);
-    EXPECT_EQ(trade_a->deal_quantity.get_quantity(), 60);
-    EXPECT_EQ(trade_a->price, *price);
-    EXPECT_EQ(trade_a->aggressor_direction, llme::Order::Direction::SELL);
-    EXPECT_EQ(trade_b->aggressor_id, *id_d);
-    EXPECT_EQ(trade_b->resting_id, *id_b);
-    EXPECT_EQ(trade_b->deal_quantity.get_quantity(), 20);
-    EXPECT_EQ(trade_b->price, *price);
-    EXPECT_EQ(trade_b->aggressor_direction, llme::Order::Direction::SELL);
-    EXPECT_EQ(trade_a->deal_quantity.get_quantity() +
-                  trade_b->deal_quantity.get_quantity(), 80);
-
-    for (std::size_t i = 0; i < second.size(); ++i) {
-        EXPECT_EQ(second[i].input_seq, 4);
-        EXPECT_EQ(second[i].event_seq, 7 + i);
-    }
-
-    EXPECT_FALSE(book.contains(*id_a));
-    EXPECT_FALSE(book.remaining_quantity(*id_a).has_value());
-    EXPECT_FALSE(book.contains(*id_c));
-    EXPECT_FALSE(book.contains(*id_d));
-    EXPECT_FALSE(book.remaining_quantity(*id_d).has_value());
-    EXPECT_TRUE(book.contains(*id_b));
-    b_remaining = book.remaining_quantity(*id_b);
-    ASSERT_TRUE(b_remaining.has_value());
-    EXPECT_EQ(b_remaining->get_quantity(), 30);
-
-    EXPECT_FALSE(book.best_ask().has_value());
-    auto best_bid = book.best_bid();
-    ASSERT_TRUE(best_bid.has_value());
-    EXPECT_EQ(*best_bid, *price);
-
-    auto canceled = book.cancel(*id_b);
-    ASSERT_TRUE(canceled.has_value());
-    EXPECT_EQ(canceled->get_quantity(), 30);
-    EXPECT_FALSE(book.best_bid().has_value());
-    EXPECT_FALSE(book.contains(*id_b));
-}
-
-
-TEST(OrderBookTest, BuyMatchesBetterAskBeforeEarlierWorseAsk) {
-    llme::OrderBook book;
-    auto earlier_id = llme::OrderId::create_id(10);
-    auto better_id = llme::OrderId::create_id(90);
-    auto taker_id = llme::OrderId::create_id(20);
-    auto worse_price = llme::Price::create_price(1002);
-    auto better_price = llme::Price::create_price(1000);
-    ASSERT_TRUE(earlier_id.has_value());
-    ASSERT_TRUE(better_id.has_value());
-    ASSERT_TRUE(taker_id.has_value());
-    ASSERT_TRUE(worse_price.has_value());
-    ASSERT_TRUE(better_price.has_value());
-
-    auto first = book.add_limit(
-        {*earlier_id, *worse_price, llme::Quantity{100},
-         llme::Order::Direction::SELL}, 1);
-    auto second = book.add_limit(
-        {*better_id, *better_price, llme::Quantity{100},
-         llme::Order::Direction::SELL}, 2);
-    ASSERT_EQ(first.size(), 2);
-    ASSERT_EQ(second.size(), 2);
-
-    auto events = book.add_limit(
-        {*taker_id, *worse_price, llme::Quantity{40},
-         llme::Order::Direction::BUY}, 3);
-
-    ASSERT_EQ(events.size(), 2);
-    auto* accepted = std::get_if<llme::OrderAccepted>(&events[0].payload);
-    auto* trade = std::get_if<llme::TradeExecuted>(&events[1].payload);
-    ASSERT_NE(accepted, nullptr);
-    ASSERT_NE(trade, nullptr);
-
-    EXPECT_EQ(accepted->order_id, *taker_id);
-    EXPECT_EQ(accepted->price, *worse_price);
-    EXPECT_EQ(accepted->direction, llme::Order::Direction::BUY);
-    EXPECT_EQ(accepted->original_quantity.get_quantity(), 40);
-    EXPECT_EQ(trade->aggressor_id, *taker_id);
-    EXPECT_EQ(trade->resting_id, *better_id);
-    EXPECT_EQ(trade->price, *better_price);
-    EXPECT_EQ(trade->deal_quantity.get_quantity(), 40);
-    EXPECT_EQ(trade->aggressor_direction, llme::Order::Direction::BUY);
-    EXPECT_EQ(events[0].input_seq, 3);
-    EXPECT_EQ(events[1].input_seq, 3);
-    EXPECT_EQ(events[0].event_seq, 5);
-    EXPECT_EQ(events[1].event_seq, 6);
-
-    EXPECT_TRUE(book.contains(*earlier_id));
-    EXPECT_TRUE(book.contains(*better_id));
-    auto earlier_remaining = book.remaining_quantity(*earlier_id);
-    auto better_remaining = book.remaining_quantity(*better_id);
-    ASSERT_TRUE(earlier_remaining.has_value());
-    ASSERT_TRUE(better_remaining.has_value());
-    EXPECT_EQ(earlier_remaining->get_quantity(), 100);
-    EXPECT_EQ(better_remaining->get_quantity(), 60);
-    EXPECT_FALSE(book.contains(*taker_id));
-    EXPECT_FALSE(book.remaining_quantity(*taker_id).has_value());
-
-    auto best_ask = book.best_ask();
-    ASSERT_TRUE(best_ask.has_value());
-    EXPECT_EQ(*best_ask, *better_price);
-    EXPECT_FALSE(book.best_bid().has_value());
-}
-
-TEST(OrderBookTest, SellMatchesBetterBidBeforeEarlierWorseBid) {
-    llme::OrderBook book;
-    auto earlier_id = llme::OrderId::create_id(10);
-    auto better_id = llme::OrderId::create_id(90);
-    auto taker_id = llme::OrderId::create_id(20);
-    auto worse_price = llme::Price::create_price(1000);
-    auto better_price = llme::Price::create_price(1002);
-    ASSERT_TRUE(earlier_id.has_value());
-    ASSERT_TRUE(better_id.has_value());
-    ASSERT_TRUE(taker_id.has_value());
-    ASSERT_TRUE(worse_price.has_value());
-    ASSERT_TRUE(better_price.has_value());
-
-    auto first = book.add_limit(
-        {*earlier_id, *worse_price, llme::Quantity{100},
-         llme::Order::Direction::BUY}, 1);
-    auto second = book.add_limit(
-        {*better_id, *better_price, llme::Quantity{100},
-         llme::Order::Direction::BUY}, 2);
-    ASSERT_EQ(first.size(), 2);
-    ASSERT_EQ(second.size(), 2);
-
-    auto events = book.add_limit(
-        {*taker_id, *worse_price, llme::Quantity{40},
-         llme::Order::Direction::SELL}, 3);
-
-    ASSERT_EQ(events.size(), 2);
-    auto* accepted = std::get_if<llme::OrderAccepted>(&events[0].payload);
-    auto* trade = std::get_if<llme::TradeExecuted>(&events[1].payload);
-    ASSERT_NE(accepted, nullptr);
-    ASSERT_NE(trade, nullptr);
-
-    EXPECT_EQ(accepted->order_id, *taker_id);
-    EXPECT_EQ(accepted->price, *worse_price);
-    EXPECT_EQ(accepted->direction, llme::Order::Direction::SELL);
-    EXPECT_EQ(accepted->original_quantity.get_quantity(), 40);
-    EXPECT_EQ(trade->aggressor_id, *taker_id);
-    EXPECT_EQ(trade->resting_id, *better_id);
-    EXPECT_EQ(trade->price, *better_price);
-    EXPECT_EQ(trade->deal_quantity.get_quantity(), 40);
-    EXPECT_EQ(trade->aggressor_direction, llme::Order::Direction::SELL);
-    EXPECT_EQ(events[0].input_seq, 3);
-    EXPECT_EQ(events[1].input_seq, 3);
-    EXPECT_EQ(events[0].event_seq, 5);
-    EXPECT_EQ(events[1].event_seq, 6);
-
-    EXPECT_TRUE(book.contains(*earlier_id));
-    EXPECT_TRUE(book.contains(*better_id));
-    auto earlier_remaining = book.remaining_quantity(*earlier_id);
-    auto better_remaining = book.remaining_quantity(*better_id);
-    ASSERT_TRUE(earlier_remaining.has_value());
-    ASSERT_TRUE(better_remaining.has_value());
-    EXPECT_EQ(earlier_remaining->get_quantity(), 100);
-    EXPECT_EQ(better_remaining->get_quantity(), 60);
-    EXPECT_FALSE(book.contains(*taker_id));
-    EXPECT_FALSE(book.remaining_quantity(*taker_id).has_value());
-
-    auto best_bid = book.best_bid();
-    ASSERT_TRUE(best_bid.has_value());
-    EXPECT_EQ(*best_bid, *better_price);
-    EXPECT_FALSE(book.best_ask().has_value());
-}
-
-TEST(OrderBookTest, BuySweepsAskLevelsUntilLimitThenRests) {
-    llme::OrderBook book;
-
-    struct Input {
-        std::uint64_t id;
-        std::int64_t price;
-        std::uint64_t quantity;
-    };
-    const Input asks[] = {
-        {40, 1003, 100},  
-        {20, 1001, 50},
-        {10, 1000, 20},
-    };
-
-    std::uint64_t input_seq = 1;
-    for (const auto& input : asks) {
-        auto id = llme::OrderId::create_id(input.id);
-        auto price = llme::Price::create_price(input.price);
-        ASSERT_TRUE(id.has_value());
-        ASSERT_TRUE(price.has_value());
-
-        auto added = book.add_limit(
-            {*id, *price, llme::Quantity{input.quantity},
-             llme::Order::Direction::SELL},
-            input_seq++);
-        ASSERT_EQ(added.size(), 2);
-    }
-
-    auto taker_id = llme::OrderId::create_id(99);
-    auto limit = llme::Price::create_price(1001);
-    auto low_id = llme::OrderId::create_id(10);
-    auto limit_id = llme::OrderId::create_id(20);
-    auto untouched_id = llme::OrderId::create_id(40);
-    ASSERT_TRUE(taker_id.has_value());
-    ASSERT_TRUE(limit.has_value());
-    ASSERT_TRUE(low_id.has_value());
-    ASSERT_TRUE(limit_id.has_value());
-    ASSERT_TRUE(untouched_id.has_value());
-
-    auto events = book.add_limit(
-        {*taker_id, *limit, llme::Quantity{100},
-         llme::Order::Direction::BUY}, 4);
-
-    ASSERT_EQ(events.size(), 4);
-    auto* accepted = std::get_if<llme::OrderAccepted>(&events[0].payload);
-    auto* trade1 = std::get_if<llme::TradeExecuted>(&events[1].payload);
-    auto* trade2 = std::get_if<llme::TradeExecuted>(&events[2].payload);
-    auto* rested = std::get_if<llme::OrderRested>(&events[3].payload);
-    ASSERT_NE(accepted, nullptr);
-    ASSERT_NE(trade1, nullptr);
-    ASSERT_NE(trade2, nullptr);
-    ASSERT_NE(rested, nullptr);
-
-    EXPECT_EQ(accepted->order_id, *taker_id);
-    EXPECT_EQ(accepted->direction, llme::Order::Direction::BUY);
-    EXPECT_EQ(accepted->price, *limit);
-    EXPECT_EQ(accepted->original_quantity.get_quantity(), 100);
-
-    EXPECT_EQ(trade1->aggressor_id, *taker_id);
-    EXPECT_EQ(trade1->resting_id, *low_id);
-    EXPECT_EQ(trade1->price.get_price(), 1000);
-    EXPECT_EQ(trade1->deal_quantity.get_quantity(), 20);
-    EXPECT_EQ(trade1->aggressor_direction, llme::Order::Direction::BUY);
-    EXPECT_EQ(trade2->aggressor_id, *taker_id);
-    EXPECT_EQ(trade2->resting_id, *limit_id);
-    EXPECT_EQ(trade2->price.get_price(), 1001);
-    EXPECT_EQ(trade2->deal_quantity.get_quantity(), 50);
-    EXPECT_EQ(trade2->aggressor_direction, llme::Order::Direction::BUY);
-
-    EXPECT_EQ(rested->order_id, *taker_id);
-    EXPECT_EQ(rested->direction, llme::Order::Direction::BUY);
-    EXPECT_EQ(rested->price, *limit);
-    EXPECT_EQ(rested->remaining_quantity.get_quantity(), 30);
-    EXPECT_EQ(trade1->deal_quantity.get_quantity() +
-                  trade2->deal_quantity.get_quantity() +
-                  rested->remaining_quantity.get_quantity(), 100);
-
-    for (std::size_t i = 0; i < events.size(); ++i) {
-        EXPECT_EQ(events[i].input_seq, 4);
-        EXPECT_EQ(events[i].event_seq, 7 + i);
-    }
-
-    EXPECT_FALSE(book.contains(*low_id));
-    EXPECT_FALSE(book.contains(*limit_id));
-    EXPECT_FALSE(book.remaining_quantity(*low_id).has_value());
-    EXPECT_FALSE(book.remaining_quantity(*limit_id).has_value());
-    EXPECT_TRUE(book.contains(*untouched_id));
-    EXPECT_TRUE(book.contains(*taker_id));
-
-    auto untouched = book.remaining_quantity(*untouched_id);
-    auto remaining = book.remaining_quantity(*taker_id);
-    ASSERT_TRUE(untouched.has_value());
-    ASSERT_TRUE(remaining.has_value());
-    EXPECT_EQ(untouched->get_quantity(), 100);
-    EXPECT_EQ(remaining->get_quantity(), 30);
-
-    auto best_bid = book.best_bid();
-    auto best_ask = book.best_ask();
-    ASSERT_TRUE(best_bid.has_value());
-    ASSERT_TRUE(best_ask.has_value());
-    EXPECT_EQ(best_bid->get_price(), 1001);
-    EXPECT_EQ(best_ask->get_price(), 1003);
-    EXPECT_TRUE(*best_bid < *best_ask);
-}
-
-TEST(OrderBookTest, SellSweepsBidLevelsUntilLimitThenRests) {
-    llme::OrderBook book;
-
-    struct Input {
-        std::uint64_t id;
-        std::int64_t price;
-        std::uint64_t quantity;
-    };
-    const Input bids[] = {
-        {40, 999, 100},  
-        {20, 1001, 50},
-        {10, 1002, 20},
-    };
-
-    std::uint64_t input_seq = 1;
-    for (const auto& input : bids) {
-        auto id = llme::OrderId::create_id(input.id);
-        auto price = llme::Price::create_price(input.price);
-        ASSERT_TRUE(id.has_value());
-        ASSERT_TRUE(price.has_value());
-
-        auto added = book.add_limit(
-            {*id, *price, llme::Quantity{input.quantity},
-             llme::Order::Direction::BUY},
-            input_seq++);
-        ASSERT_EQ(added.size(), 2);
-    }
-
-    auto taker_id = llme::OrderId::create_id(99);
-    auto limit = llme::Price::create_price(1001);
-    auto high_id = llme::OrderId::create_id(10);
-    auto limit_id = llme::OrderId::create_id(20);
-    auto untouched_id = llme::OrderId::create_id(40);
-    ASSERT_TRUE(taker_id.has_value());
-    ASSERT_TRUE(limit.has_value());
-    ASSERT_TRUE(high_id.has_value());
-    ASSERT_TRUE(limit_id.has_value());
-    ASSERT_TRUE(untouched_id.has_value());
-
-    auto events = book.add_limit(
-        {*taker_id, *limit, llme::Quantity{100},
-         llme::Order::Direction::SELL}, 4);
-
-    ASSERT_EQ(events.size(), 4);
-    auto* accepted = std::get_if<llme::OrderAccepted>(&events[0].payload);
-    auto* trade1 = std::get_if<llme::TradeExecuted>(&events[1].payload);
-    auto* trade2 = std::get_if<llme::TradeExecuted>(&events[2].payload);
-    auto* rested = std::get_if<llme::OrderRested>(&events[3].payload);
-    ASSERT_NE(accepted, nullptr);
-    ASSERT_NE(trade1, nullptr);
-    ASSERT_NE(trade2, nullptr);
-    ASSERT_NE(rested, nullptr);
-
-    EXPECT_EQ(accepted->order_id, *taker_id);
-    EXPECT_EQ(accepted->direction, llme::Order::Direction::SELL);
-    EXPECT_EQ(accepted->price, *limit);
-    EXPECT_EQ(accepted->original_quantity.get_quantity(), 100);
-
-    EXPECT_EQ(trade1->aggressor_id, *taker_id);
-    EXPECT_EQ(trade1->resting_id, *high_id);
-    EXPECT_EQ(trade1->price.get_price(), 1002);
-    EXPECT_EQ(trade1->deal_quantity.get_quantity(), 20);
-    EXPECT_EQ(trade1->aggressor_direction, llme::Order::Direction::SELL);
-    EXPECT_EQ(trade2->aggressor_id, *taker_id);
-    EXPECT_EQ(trade2->resting_id, *limit_id);
-    EXPECT_EQ(trade2->price.get_price(), 1001);
-    EXPECT_EQ(trade2->deal_quantity.get_quantity(), 50);
-    EXPECT_EQ(trade2->aggressor_direction, llme::Order::Direction::SELL);
-
-    EXPECT_EQ(rested->order_id, *taker_id);
-    EXPECT_EQ(rested->direction, llme::Order::Direction::SELL);
-    EXPECT_EQ(rested->price, *limit);
-    EXPECT_EQ(rested->remaining_quantity.get_quantity(), 30);
-    EXPECT_EQ(trade1->deal_quantity.get_quantity() +
-                  trade2->deal_quantity.get_quantity() +
-                  rested->remaining_quantity.get_quantity(), 100);
-
-    for (std::size_t i = 0; i < events.size(); ++i) {
-        EXPECT_EQ(events[i].input_seq, 4);
-        EXPECT_EQ(events[i].event_seq, 7 + i);
-    }
-
-    EXPECT_FALSE(book.contains(*high_id));
-    EXPECT_FALSE(book.contains(*limit_id));
-    EXPECT_FALSE(book.remaining_quantity(*high_id).has_value());
-    EXPECT_FALSE(book.remaining_quantity(*limit_id).has_value());
-    EXPECT_TRUE(book.contains(*untouched_id));
-    EXPECT_TRUE(book.contains(*taker_id));
-
-    auto untouched = book.remaining_quantity(*untouched_id);
-    auto remaining = book.remaining_quantity(*taker_id);
-    ASSERT_TRUE(untouched.has_value());
-    ASSERT_TRUE(remaining.has_value());
-    EXPECT_EQ(untouched->get_quantity(), 100);
-    EXPECT_EQ(remaining->get_quantity(), 30);
-
-    auto best_bid = book.best_bid();
-    auto best_ask = book.best_ask();
-    ASSERT_TRUE(best_bid.has_value());
-    ASSERT_TRUE(best_ask.has_value());
-    EXPECT_EQ(best_bid->get_price(), 999);
-    EXPECT_EQ(best_ask->get_price(), 1001);
-    EXPECT_TRUE(*best_bid < *best_ask);
-}
-
-TEST(OrderBookTest, SweepAllLevelsClearsBookInBothDirections) {
-    for (auto aggressor_direction :
-         {llme::Order::Direction::BUY, llme::Order::Direction::SELL}) {
-        llme::OrderBook book;
-        const bool buying =
-            aggressor_direction == llme::Order::Direction::BUY;
-        auto resting_direction = buying
-            ? llme::Order::Direction::SELL
-            : llme::Order::Direction::BUY;
-
-        struct Input {
-            std::uint64_t id;
-            std::int64_t price;
-            std::uint64_t quantity;
-        };
-        const Input inputs[] = {
-            {90, 1000, 20},
-            {10, 1001, 30},
-            {50, 1001, 40},
-        };
-
-        std::uint64_t input_seq = 1;
-        for (const auto& input : inputs) {
-            auto id = llme::OrderId::create_id(input.id);
-            auto price = llme::Price::create_price(input.price);
-            ASSERT_TRUE(id.has_value());
-            ASSERT_TRUE(price.has_value());
-
-            auto added = book.add_limit(
-                {*id, *price, llme::Quantity{input.quantity},
-                 resting_direction},
-                input_seq++);
-            ASSERT_EQ(added.size(), 2);
-        }
-
-        auto taker_id = llme::OrderId::create_id(99);
-        auto limit = llme::Price::create_price(buying ? 1001 : 1000);
-        ASSERT_TRUE(taker_id.has_value());
-        ASSERT_TRUE(limit.has_value());
-
-        auto events = book.add_limit(
-            {*taker_id, *limit, llme::Quantity{90},
-             aggressor_direction},
-            4);
-
-        ASSERT_EQ(events.size(), 4);
-        auto* accepted =
-            std::get_if<llme::OrderAccepted>(&events[0].payload);
-        ASSERT_NE(accepted, nullptr);
-        EXPECT_EQ(accepted->order_id, *taker_id);
-        EXPECT_EQ(accepted->price, *limit);
-        EXPECT_EQ(accepted->direction, aggressor_direction);
-        EXPECT_EQ(accepted->original_quantity.get_quantity(), 90);
-
-        const std::uint64_t expected_ids[] = {
-            buying ? 90u : 10u,
-            buying ? 10u : 50u,
-            buying ? 50u : 90u,
-        };
-        const std::int64_t expected_prices[] = {
-            buying ? 1000 : 1001,
-            1001,
-            buying ? 1001 : 1000,
-        };
-        const std::uint64_t expected_quantities[] = {
-            buying ? 20u : 30u,
-            buying ? 30u : 40u,
-            buying ? 40u : 20u,
-        };
-
-        std::uint64_t total_filled = 0;
-        for (std::size_t i = 0; i < 3; ++i) {
-            auto* trade =
-                std::get_if<llme::TradeExecuted>(&events[i + 1].payload);
-            ASSERT_NE(trade, nullptr);
-            EXPECT_EQ(trade->aggressor_id, *taker_id);
-            EXPECT_EQ(trade->resting_id.id(), expected_ids[i]);
-            EXPECT_EQ(trade->price.get_price(), expected_prices[i]);
-            EXPECT_EQ(trade->deal_quantity.get_quantity(),
-                      expected_quantities[i]);
-            EXPECT_EQ(trade->aggressor_direction, aggressor_direction);
-            total_filled += trade->deal_quantity.get_quantity();
-        }
-        EXPECT_EQ(total_filled, 90);
-
-        for (std::size_t i = 0; i < events.size(); ++i) {
-            EXPECT_EQ(events[i].input_seq, 4);
-            EXPECT_EQ(events[i].event_seq, 7 + i);
-        }
-
-        for (const auto& input : inputs) {
-            auto id = llme::OrderId::create_id(input.id);
-            ASSERT_TRUE(id.has_value());
-            EXPECT_FALSE(book.contains(*id));
-            EXPECT_FALSE(book.remaining_quantity(*id).has_value());
-        }
-        EXPECT_FALSE(book.contains(*taker_id));
-        EXPECT_FALSE(book.remaining_quantity(*taker_id).has_value());
-        EXPECT_FALSE(book.best_bid().has_value());
-        EXPECT_FALSE(book.best_ask().has_value());
-    }
-}
-
-// helper_function to test cancel at different position of 3 rested orders 
-static void CheckGlobalCancelAtPosition(std::size_t canceled_position) {
-    ASSERT_LT(canceled_position, 3);
-
-    for (auto direction :
-         {llme::Order::Direction::BUY, llme::Order::Direction::SELL}) {
-        llme::OrderBook book;
-        auto price = llme::Price::create_price(1000);
-        ASSERT_TRUE(price.has_value());
-
-        const std::uint64_t raw_ids[] = {90, 10, 40};
-        const std::uint64_t quantities[] = {100, 50, 30};
-
-        for (std::size_t i = 0; i < 3; ++i) {
-            auto id = llme::OrderId::create_id(raw_ids[i]);
-            ASSERT_TRUE(id.has_value());
-
-            auto events = book.add_limit(
-                {*id, *price, llme::Quantity{quantities[i]}, direction},
-                i + 1);
-            ASSERT_EQ(events.size(), 2);
-            ASSERT_TRUE(book.contains(*id));
-        }
-
-        auto canceled_id =
-            llme::OrderId::create_id(raw_ids[canceled_position]);
-        ASSERT_TRUE(canceled_id.has_value());
-
-        auto canceled = book.cancel(*canceled_id);
-        ASSERT_TRUE(canceled.has_value());
-        EXPECT_EQ(canceled->get_quantity(), quantities[canceled_position]);
-        EXPECT_FALSE(book.contains(*canceled_id));
-        EXPECT_FALSE(book.remaining_quantity(*canceled_id).has_value());
-
-        std::vector<std::uint64_t> surviving_ids;
-        std::vector<std::uint64_t> surviving_quantities;
-        std::uint64_t surviving_total = 0;
-
-        for (std::size_t i = 0; i < 3; ++i) {
-            if (i == canceled_position) {
-                continue;
-            }
-
-            auto id = llme::OrderId::create_id(raw_ids[i]);
-            ASSERT_TRUE(id.has_value());
-            EXPECT_TRUE(book.contains(*id));
-            auto remaining = book.remaining_quantity(*id);
-            ASSERT_TRUE(remaining.has_value());
-            EXPECT_EQ(remaining->get_quantity(), quantities[i]);
-
-            surviving_ids.push_back(raw_ids[i]);
-            surviving_quantities.push_back(quantities[i]);
-            surviving_total += quantities[i];
-        }
-
-        auto best = direction == llme::Order::Direction::BUY
-            ? book.best_bid() : book.best_ask();
-        ASSERT_TRUE(best.has_value());
-        EXPECT_EQ(*best, *price);
-        if (direction == llme::Order::Direction::BUY) {
-            EXPECT_FALSE(book.best_ask().has_value());
-        } else {
-            EXPECT_FALSE(book.best_bid().has_value());
-        }
-
-        auto taker_id = llme::OrderId::create_id(99);
-        ASSERT_TRUE(taker_id.has_value());
-        auto taker_direction = direction == llme::Order::Direction::BUY
-            ? llme::Order::Direction::SELL
-            : llme::Order::Direction::BUY;
-
-        auto events = book.add_limit(
-            {*taker_id, *price, llme::Quantity{surviving_total},
-             taker_direction},
-            4);
-
-        ASSERT_EQ(events.size(), 3);
-        auto* accepted =
-            std::get_if<llme::OrderAccepted>(&events[0].payload);
-        ASSERT_NE(accepted, nullptr);
-        EXPECT_EQ(accepted->order_id, *taker_id);
-        EXPECT_EQ(accepted->price, *price);
-        EXPECT_EQ(accepted->direction, taker_direction);
-        EXPECT_EQ(accepted->original_quantity.get_quantity(),
-                  surviving_total);
-
-        std::uint64_t total_filled = 0;
-        for (std::size_t i = 0; i < surviving_ids.size(); ++i) {
-            auto* trade =
-                std::get_if<llme::TradeExecuted>(&events[i + 1].payload);
-            ASSERT_NE(trade, nullptr);
-            EXPECT_EQ(trade->aggressor_id, *taker_id);
-            EXPECT_EQ(trade->resting_id.id(), surviving_ids[i]);
-            EXPECT_EQ(trade->price, *price);
-            EXPECT_EQ(trade->deal_quantity.get_quantity(),
-                      surviving_quantities[i]);
-            EXPECT_EQ(trade->aggressor_direction, taker_direction);
-            total_filled += trade->deal_quantity.get_quantity();
-        }
-        EXPECT_EQ(total_filled, surviving_total);
-
-        // doesn't produce the event_seq。
-        for (std::size_t i = 0; i < events.size(); ++i) {
-            EXPECT_EQ(events[i].input_seq, 4);
-            EXPECT_EQ(events[i].event_seq, 7 + i);
-        }
-
-        for (auto raw_id : raw_ids) {
-            auto id = llme::OrderId::create_id(raw_id);
-            ASSERT_TRUE(id.has_value());
-            EXPECT_FALSE(book.contains(*id));
-            EXPECT_FALSE(book.remaining_quantity(*id).has_value());
-        }
-        EXPECT_FALSE(book.contains(*taker_id));
-        EXPECT_FALSE(book.remaining_quantity(*taker_id).has_value());
-        EXPECT_FALSE(book.best_bid().has_value());
-        EXPECT_FALSE(book.best_ask().has_value());
-    }
-}
-
-TEST(OrderBookTest, CancelFrontByGlobalId) {
-    CheckGlobalCancelAtPosition(0);
-}
-
-TEST(OrderBookTest, CancelMiddleByGlobalId) {
-    CheckGlobalCancelAtPosition(1);
-}
-
-TEST(OrderBookTest, CancelTailByGlobalId) {
-    CheckGlobalCancelAtPosition(2);
-}
-
-TEST(OrderBookTest, CancelPartiallyFilledOrderByGlobalId) {
-    for (auto direction :
-         {llme::Order::Direction::BUY, llme::Order::Direction::SELL}) {
         llme::OrderBook book;
         auto maker_id = llme::OrderId::create_id(90);
         auto taker_id = llme::OrderId::create_id(10);
-        auto price = llme::Price::create_price(1000);
+        auto ask_price = llme::Price::create_price(1000);
+        auto buy_limit = llme::Price::create_price(1010);
         ASSERT_TRUE(maker_id.has_value());
         ASSERT_TRUE(taker_id.has_value());
-        ASSERT_TRUE(price.has_value());
+        ASSERT_TRUE(ask_price.has_value());
+        ASSERT_TRUE(buy_limit.has_value());
 
-        auto opposite = direction == llme::Order::Direction::BUY
-            ? llme::Order::Direction::SELL
-            : llme::Order::Direction::BUY;
+        auto initial = book.add_limit(
+            {*maker_id, *ask_price, llme::Quantity{100}, llme::Order::Direction::SELL}, 1);
+        ASSERT_EQ(initial.size(), 2);
 
-        auto added = book.add_limit(
-            {*maker_id, *price, llme::Quantity{100}, direction}, 1);
-        ASSERT_EQ(added.size(), 2);
+        auto events = book.add_limit(
+            {*taker_id, *buy_limit, llme::Quantity{100}, llme::Order::Direction::BUY}, 2);
 
-        auto filled = book.add_limit(
-            {*taker_id, *price, llme::Quantity{30}, opposite}, 2);
-        ASSERT_EQ(filled.size(), 2);
-        auto* trade = std::get_if<llme::TradeExecuted>(&filled[1].payload);
+        ASSERT_EQ(events.size(), 2);
+        auto *accepted = std::get_if<llme::OrderAccepted>(&events[0].payload);
+        auto *trade = std::get_if<llme::TradeExecuted>(&events[1].payload);
+        ASSERT_NE(accepted, nullptr);
         ASSERT_NE(trade, nullptr);
+
+        EXPECT_EQ(accepted->order_id, *taker_id);
+        EXPECT_EQ(accepted->price, *buy_limit);
+        EXPECT_EQ(accepted->direction, llme::Order::Direction::BUY);
+        EXPECT_EQ(accepted->original_quantity.get_quantity(), 100);
+
         EXPECT_EQ(trade->aggressor_id, *taker_id);
         EXPECT_EQ(trade->resting_id, *maker_id);
-        EXPECT_EQ(trade->price, *price);
-        EXPECT_EQ(trade->deal_quantity.get_quantity(), 30);
-        EXPECT_EQ(trade->aggressor_direction, opposite);
-
-        auto remaining = book.remaining_quantity(*maker_id);
-        ASSERT_TRUE(remaining.has_value());
-        ASSERT_EQ(remaining->get_quantity(), 70);
-
-        auto canceled = book.cancel(*maker_id);
-        ASSERT_TRUE(canceled.has_value());
-        EXPECT_EQ(canceled->get_quantity(), 70);
-        EXPECT_EQ(trade->deal_quantity.get_quantity() +
-                      canceled->get_quantity(), 100);
+        EXPECT_EQ(trade->price, *ask_price);
+        EXPECT_EQ(trade->deal_quantity.get_quantity(), 100);
+        EXPECT_EQ(trade->aggressor_direction, llme::Order::Direction::BUY);
+        EXPECT_EQ(events[0].input_seq, 2);
+        EXPECT_EQ(events[1].input_seq, 2);
+        EXPECT_EQ(events[0].event_seq, 3);
+        EXPECT_EQ(events[1].event_seq, 4);
 
         EXPECT_FALSE(book.contains(*maker_id));
-        EXPECT_FALSE(book.remaining_quantity(*maker_id).has_value());
         EXPECT_FALSE(book.contains(*taker_id));
+        EXPECT_FALSE(book.remaining_quantity(*maker_id).has_value());
         EXPECT_FALSE(book.remaining_quantity(*taker_id).has_value());
         EXPECT_FALSE(book.best_bid().has_value());
         EXPECT_FALSE(book.best_ask().has_value());
-    }
 }
 
-TEST(OrderBookTest, CancelLastOrderAtBestLevelUpdatesBestPrice) {
-    for (auto direction :
-         {llme::Order::Direction::BUY, llme::Order::Direction::SELL}) {
+TEST(OrderBookTest, SellTradesAtRestingBidPrice) {
         llme::OrderBook book;
-        const bool buying = direction == llme::Order::Direction::BUY;
+        auto maker_id = llme::OrderId::create_id(90);
+        auto taker_id = llme::OrderId::create_id(10);
+        auto bid_price = llme::Price::create_price(1000);
+        auto sell_limit = llme::Price::create_price(990);
+        ASSERT_TRUE(maker_id.has_value());
+        ASSERT_TRUE(taker_id.has_value());
+        ASSERT_TRUE(bid_price.has_value());
+        ASSERT_TRUE(sell_limit.has_value());
 
-        auto best_id = llme::OrderId::create_id(90);
-        auto other_id = llme::OrderId::create_id(10);
-        auto best_price = llme::Price::create_price(buying ? 1002 : 1000);
-        auto other_price = llme::Price::create_price(buying ? 1000 : 1002);
-        ASSERT_TRUE(best_id.has_value());
-        ASSERT_TRUE(other_id.has_value());
-        ASSERT_TRUE(best_price.has_value());
-        ASSERT_TRUE(other_price.has_value());
+        auto initial = book.add_limit(
+            {*maker_id, *bid_price, llme::Quantity{100}, llme::Order::Direction::BUY}, 1);
+        ASSERT_EQ(initial.size(), 2);
 
-        auto first = book.add_limit(
-            {*best_id, *best_price, llme::Quantity{100}, direction}, 1);
-        auto second = book.add_limit(
-            {*other_id, *other_price, llme::Quantity{50}, direction}, 2);
-        ASSERT_EQ(first.size(), 2);
-        ASSERT_EQ(second.size(), 2);
+        auto events = book.add_limit(
+            {*taker_id, *sell_limit, llme::Quantity{100}, llme::Order::Direction::SELL}, 2);
 
-        auto best = buying ? book.best_bid() : book.best_ask();
-        ASSERT_TRUE(best.has_value());
-        ASSERT_EQ(*best, *best_price);
+        ASSERT_EQ(events.size(), 2);
+        auto *accepted = std::get_if<llme::OrderAccepted>(&events[0].payload);
+        auto *trade = std::get_if<llme::TradeExecuted>(&events[1].payload);
+        ASSERT_NE(accepted, nullptr);
+        ASSERT_NE(trade, nullptr);
 
-        auto canceled = book.cancel(*best_id);
-        ASSERT_TRUE(canceled.has_value());
-        EXPECT_EQ(canceled->get_quantity(), 100);
-        EXPECT_FALSE(book.contains(*best_id));
-        EXPECT_FALSE(book.remaining_quantity(*best_id).has_value());
+        EXPECT_EQ(accepted->order_id, *taker_id);
+        EXPECT_EQ(accepted->price, *sell_limit);
+        EXPECT_EQ(accepted->direction, llme::Order::Direction::SELL);
+        EXPECT_EQ(accepted->original_quantity.get_quantity(), 100);
 
-        best = buying ? book.best_bid() : book.best_ask();
-        ASSERT_TRUE(best.has_value());
-        EXPECT_EQ(*best, *other_price);
-        EXPECT_TRUE(book.contains(*other_id));
-        auto remaining = book.remaining_quantity(*other_id);
-        ASSERT_TRUE(remaining.has_value());
-        EXPECT_EQ(remaining->get_quantity(), 50);
+        EXPECT_EQ(trade->aggressor_id, *taker_id);
+        EXPECT_EQ(trade->resting_id, *maker_id);
+        EXPECT_EQ(trade->price, *bid_price);
+        EXPECT_EQ(trade->deal_quantity.get_quantity(), 100);
+        EXPECT_EQ(trade->aggressor_direction, llme::Order::Direction::SELL);
+        EXPECT_EQ(events[0].input_seq, 2);
+        EXPECT_EQ(events[1].input_seq, 2);
+        EXPECT_EQ(events[0].event_seq, 3);
+        EXPECT_EQ(events[1].event_seq, 4);
 
-        if (buying) {
-            EXPECT_FALSE(book.best_ask().has_value());
-        } else {
-            EXPECT_FALSE(book.best_bid().has_value());
-        }
-
-        auto canceled_other = book.cancel(*other_id);
-        ASSERT_TRUE(canceled_other.has_value());
-        EXPECT_EQ(canceled_other->get_quantity(), 50);
-        EXPECT_FALSE(book.contains(*other_id));
-        EXPECT_FALSE(book.remaining_quantity(*other_id).has_value());
+        EXPECT_FALSE(book.contains(*maker_id));
+        EXPECT_FALSE(book.contains(*taker_id));
+        EXPECT_FALSE(book.remaining_quantity(*maker_id).has_value());
+        EXPECT_FALSE(book.remaining_quantity(*taker_id).has_value());
         EXPECT_FALSE(book.best_bid().has_value());
         EXPECT_FALSE(book.best_ask().has_value());
-    }
 }
 
-TEST(OrderBookTest, FailedGlobalCancelsPreserveBookAndEventSequence) {
-    for (auto direction :
-         {llme::Order::Direction::BUY, llme::Order::Direction::SELL}) {
+TEST(OrderBookTest, BuyPreservesAskFifoAfterPartialFill) {
         llme::OrderBook book;
-        const bool buying = direction == llme::Order::Direction::BUY;
-        auto opposite = buying
-            ? llme::Order::Direction::SELL
-            : llme::Order::Direction::BUY;
+        auto id_a = llme::OrderId::create_id(90);
+        auto id_b = llme::OrderId::create_id(10);
+        auto id_c = llme::OrderId::create_id(20);
+        auto id_d = llme::OrderId::create_id(30);
+        auto price = llme::Price::create_price(1000);
+        ASSERT_TRUE(id_a.has_value());
+        ASSERT_TRUE(id_b.has_value());
+        ASSERT_TRUE(id_c.has_value());
+        ASSERT_TRUE(id_d.has_value());
+        ASSERT_TRUE(price.has_value());
 
-        auto keeper_id = llme::OrderId::create_id(1);
-        auto canceled_id = llme::OrderId::create_id(2);
-        auto filled_id = llme::OrderId::create_id(3);
-        auto taker_id = llme::OrderId::create_id(4);
-        auto next_id = llme::OrderId::create_id(5);
-        auto missing_id = llme::OrderId::create_id(99);
-        auto keeper_price = llme::Price::create_price(1000);
-        auto better_price = llme::Price::create_price(buying ? 1001 : 999);
-        ASSERT_TRUE(keeper_id.has_value());
-        ASSERT_TRUE(canceled_id.has_value());
-        ASSERT_TRUE(filled_id.has_value());
+        auto added_a =
+            book.add_limit({*id_a, *price, llme::Quantity{100}, llme::Order::Direction::SELL}, 1);
+        auto added_b =
+            book.add_limit({*id_b, *price, llme::Quantity{50}, llme::Order::Direction::SELL}, 2);
+        ASSERT_EQ(added_a.size(), 2);
+        ASSERT_EQ(added_b.size(), 2);
+
+        auto first =
+            book.add_limit({*id_c, *price, llme::Quantity{40}, llme::Order::Direction::BUY}, 3);
+        ASSERT_EQ(first.size(), 2);
+        ASSERT_TRUE(std::holds_alternative<llme::OrderAccepted>(first[0].payload));
+        auto *first_trade = std::get_if<llme::TradeExecuted>(&first[1].payload);
+        ASSERT_NE(first_trade, nullptr);
+        EXPECT_EQ(first_trade->aggressor_id, *id_c);
+        EXPECT_EQ(first_trade->resting_id, *id_a);
+        EXPECT_EQ(first_trade->price, *price);
+        EXPECT_EQ(first_trade->deal_quantity.get_quantity(), 40);
+        EXPECT_EQ(first_trade->aggressor_direction, llme::Order::Direction::BUY);
+        EXPECT_EQ(first[0].input_seq, 3);
+        EXPECT_EQ(first[1].input_seq, 3);
+        EXPECT_EQ(first[0].event_seq, 5);
+        EXPECT_EQ(first[1].event_seq, 6);
+
+        auto a_remaining = book.remaining_quantity(*id_a);
+        auto b_remaining = book.remaining_quantity(*id_b);
+        ASSERT_TRUE(a_remaining.has_value());
+        ASSERT_TRUE(b_remaining.has_value());
+        EXPECT_EQ(a_remaining->get_quantity(), 60);
+        EXPECT_EQ(b_remaining->get_quantity(), 50);
+        EXPECT_FALSE(book.contains(*id_c));
+
+        auto second =
+            book.add_limit({*id_d, *price, llme::Quantity{80}, llme::Order::Direction::BUY}, 4);
+        ASSERT_EQ(second.size(), 3);
+        ASSERT_TRUE(std::holds_alternative<llme::OrderAccepted>(second[0].payload));
+        auto *trade_a = std::get_if<llme::TradeExecuted>(&second[1].payload);
+        auto *trade_b = std::get_if<llme::TradeExecuted>(&second[2].payload);
+        ASSERT_NE(trade_a, nullptr);
+        ASSERT_NE(trade_b, nullptr);
+
+        EXPECT_EQ(trade_a->aggressor_id, *id_d);
+        EXPECT_EQ(trade_a->resting_id, *id_a);
+        EXPECT_EQ(trade_a->deal_quantity.get_quantity(), 60);
+        EXPECT_EQ(trade_a->price, *price);
+        EXPECT_EQ(trade_a->aggressor_direction, llme::Order::Direction::BUY);
+        EXPECT_EQ(trade_b->aggressor_id, *id_d);
+        EXPECT_EQ(trade_b->resting_id, *id_b);
+        EXPECT_EQ(trade_b->deal_quantity.get_quantity(), 20);
+        EXPECT_EQ(trade_b->price, *price);
+        EXPECT_EQ(trade_b->aggressor_direction, llme::Order::Direction::BUY);
+        EXPECT_EQ(trade_a->deal_quantity.get_quantity() + trade_b->deal_quantity.get_quantity(),
+                  80);
+
+        for (std::size_t i = 0; i < second.size(); ++i) {
+                EXPECT_EQ(second[i].input_seq, 4);
+                EXPECT_EQ(second[i].event_seq, 7 + i);
+        }
+
+        EXPECT_FALSE(book.contains(*id_a));
+        EXPECT_FALSE(book.remaining_quantity(*id_a).has_value());
+        EXPECT_FALSE(book.contains(*id_c));
+        EXPECT_FALSE(book.contains(*id_d));
+        EXPECT_FALSE(book.remaining_quantity(*id_d).has_value());
+        EXPECT_TRUE(book.contains(*id_b));
+        b_remaining = book.remaining_quantity(*id_b);
+        ASSERT_TRUE(b_remaining.has_value());
+        EXPECT_EQ(b_remaining->get_quantity(), 30);
+
+        EXPECT_FALSE(book.best_bid().has_value());
+        auto best_ask = book.best_ask();
+        ASSERT_TRUE(best_ask.has_value());
+        EXPECT_EQ(*best_ask, *price);
+
+        auto canceled = book.cancel(*id_b);
+        ASSERT_TRUE(canceled.has_value());
+        EXPECT_EQ(canceled->get_quantity(), 30);
+        EXPECT_FALSE(book.best_ask().has_value());
+        EXPECT_FALSE(book.contains(*id_b));
+}
+
+TEST(OrderBookTest, SellPreservesBidFifoAfterPartialFill) {
+        llme::OrderBook book;
+        auto id_a = llme::OrderId::create_id(90);
+        auto id_b = llme::OrderId::create_id(10);
+        auto id_c = llme::OrderId::create_id(20);
+        auto id_d = llme::OrderId::create_id(30);
+        auto price = llme::Price::create_price(1000);
+        ASSERT_TRUE(id_a.has_value());
+        ASSERT_TRUE(id_b.has_value());
+        ASSERT_TRUE(id_c.has_value());
+        ASSERT_TRUE(id_d.has_value());
+        ASSERT_TRUE(price.has_value());
+
+        auto added_a =
+            book.add_limit({*id_a, *price, llme::Quantity{100}, llme::Order::Direction::BUY}, 1);
+        auto added_b =
+            book.add_limit({*id_b, *price, llme::Quantity{50}, llme::Order::Direction::BUY}, 2);
+        ASSERT_EQ(added_a.size(), 2);
+        ASSERT_EQ(added_b.size(), 2);
+
+        auto first =
+            book.add_limit({*id_c, *price, llme::Quantity{40}, llme::Order::Direction::SELL}, 3);
+        ASSERT_EQ(first.size(), 2);
+        ASSERT_TRUE(std::holds_alternative<llme::OrderAccepted>(first[0].payload));
+        auto *first_trade = std::get_if<llme::TradeExecuted>(&first[1].payload);
+        ASSERT_NE(first_trade, nullptr);
+        EXPECT_EQ(first_trade->aggressor_id, *id_c);
+        EXPECT_EQ(first_trade->resting_id, *id_a);
+        EXPECT_EQ(first_trade->price, *price);
+        EXPECT_EQ(first_trade->deal_quantity.get_quantity(), 40);
+        EXPECT_EQ(first_trade->aggressor_direction, llme::Order::Direction::SELL);
+        EXPECT_EQ(first[0].input_seq, 3);
+        EXPECT_EQ(first[1].input_seq, 3);
+        EXPECT_EQ(first[0].event_seq, 5);
+        EXPECT_EQ(first[1].event_seq, 6);
+
+        auto a_remaining = book.remaining_quantity(*id_a);
+        auto b_remaining = book.remaining_quantity(*id_b);
+        ASSERT_TRUE(a_remaining.has_value());
+        ASSERT_TRUE(b_remaining.has_value());
+        EXPECT_EQ(a_remaining->get_quantity(), 60);
+        EXPECT_EQ(b_remaining->get_quantity(), 50);
+        EXPECT_FALSE(book.contains(*id_c));
+
+        auto second =
+            book.add_limit({*id_d, *price, llme::Quantity{80}, llme::Order::Direction::SELL}, 4);
+        ASSERT_EQ(second.size(), 3);
+        ASSERT_TRUE(std::holds_alternative<llme::OrderAccepted>(second[0].payload));
+        auto *trade_a = std::get_if<llme::TradeExecuted>(&second[1].payload);
+        auto *trade_b = std::get_if<llme::TradeExecuted>(&second[2].payload);
+        ASSERT_NE(trade_a, nullptr);
+        ASSERT_NE(trade_b, nullptr);
+
+        EXPECT_EQ(trade_a->aggressor_id, *id_d);
+        EXPECT_EQ(trade_a->resting_id, *id_a);
+        EXPECT_EQ(trade_a->deal_quantity.get_quantity(), 60);
+        EXPECT_EQ(trade_a->price, *price);
+        EXPECT_EQ(trade_a->aggressor_direction, llme::Order::Direction::SELL);
+        EXPECT_EQ(trade_b->aggressor_id, *id_d);
+        EXPECT_EQ(trade_b->resting_id, *id_b);
+        EXPECT_EQ(trade_b->deal_quantity.get_quantity(), 20);
+        EXPECT_EQ(trade_b->price, *price);
+        EXPECT_EQ(trade_b->aggressor_direction, llme::Order::Direction::SELL);
+        EXPECT_EQ(trade_a->deal_quantity.get_quantity() + trade_b->deal_quantity.get_quantity(),
+                  80);
+
+        for (std::size_t i = 0; i < second.size(); ++i) {
+                EXPECT_EQ(second[i].input_seq, 4);
+                EXPECT_EQ(second[i].event_seq, 7 + i);
+        }
+
+        EXPECT_FALSE(book.contains(*id_a));
+        EXPECT_FALSE(book.remaining_quantity(*id_a).has_value());
+        EXPECT_FALSE(book.contains(*id_c));
+        EXPECT_FALSE(book.contains(*id_d));
+        EXPECT_FALSE(book.remaining_quantity(*id_d).has_value());
+        EXPECT_TRUE(book.contains(*id_b));
+        b_remaining = book.remaining_quantity(*id_b);
+        ASSERT_TRUE(b_remaining.has_value());
+        EXPECT_EQ(b_remaining->get_quantity(), 30);
+
+        EXPECT_FALSE(book.best_ask().has_value());
+        auto best_bid = book.best_bid();
+        ASSERT_TRUE(best_bid.has_value());
+        EXPECT_EQ(*best_bid, *price);
+
+        auto canceled = book.cancel(*id_b);
+        ASSERT_TRUE(canceled.has_value());
+        EXPECT_EQ(canceled->get_quantity(), 30);
+        EXPECT_FALSE(book.best_bid().has_value());
+        EXPECT_FALSE(book.contains(*id_b));
+}
+
+TEST(OrderBookTest, BuyMatchesBetterAskBeforeEarlierWorseAsk) {
+        llme::OrderBook book;
+        auto earlier_id = llme::OrderId::create_id(10);
+        auto better_id = llme::OrderId::create_id(90);
+        auto taker_id = llme::OrderId::create_id(20);
+        auto worse_price = llme::Price::create_price(1002);
+        auto better_price = llme::Price::create_price(1000);
+        ASSERT_TRUE(earlier_id.has_value());
+        ASSERT_TRUE(better_id.has_value());
         ASSERT_TRUE(taker_id.has_value());
-        ASSERT_TRUE(next_id.has_value());
-        ASSERT_TRUE(missing_id.has_value());
-        ASSERT_TRUE(keeper_price.has_value());
+        ASSERT_TRUE(worse_price.has_value());
         ASSERT_TRUE(better_price.has_value());
 
         auto first = book.add_limit(
-            {*keeper_id, *keeper_price, llme::Quantity{100}, direction}, 1);
+            {*earlier_id, *worse_price, llme::Quantity{100}, llme::Order::Direction::SELL}, 1);
         auto second = book.add_limit(
-            {*canceled_id, *keeper_price, llme::Quantity{50}, direction}, 2);
-        auto third = book.add_limit(
-            {*filled_id, *better_price, llme::Quantity{20}, direction}, 3);
+            {*better_id, *better_price, llme::Quantity{100}, llme::Order::Direction::SELL}, 2);
         ASSERT_EQ(first.size(), 2);
         ASSERT_EQ(second.size(), 2);
-        ASSERT_EQ(third.size(), 2);
 
-        auto canceled = book.cancel(*canceled_id);
-        ASSERT_TRUE(canceled.has_value());
-        ASSERT_EQ(canceled->get_quantity(), 50);
+        auto events = book.add_limit(
+            {*taker_id, *worse_price, llme::Quantity{40}, llme::Order::Direction::BUY}, 3);
 
-        auto filled = book.add_limit(
-            {*taker_id, *better_price, llme::Quantity{20}, opposite}, 4);
-        ASSERT_EQ(filled.size(), 2);
-        auto* trade = std::get_if<llme::TradeExecuted>(&filled[1].payload);
+        ASSERT_EQ(events.size(), 2);
+        auto *accepted = std::get_if<llme::OrderAccepted>(&events[0].payload);
+        auto *trade = std::get_if<llme::TradeExecuted>(&events[1].payload);
+        ASSERT_NE(accepted, nullptr);
         ASSERT_NE(trade, nullptr);
-        ASSERT_EQ(trade->resting_id, *filled_id);
-        EXPECT_EQ(trade->aggressor_id, *taker_id);
-        EXPECT_EQ(trade->price, *better_price);
-        EXPECT_EQ(trade->deal_quantity.get_quantity(), 20);
-        EXPECT_EQ(trade->aggressor_direction, opposite);
 
-        const llme::OrderId failed_ids[] = {
-            *missing_id, *canceled_id, *filled_id, *taker_id
+        EXPECT_EQ(accepted->order_id, *taker_id);
+        EXPECT_EQ(accepted->price, *worse_price);
+        EXPECT_EQ(accepted->direction, llme::Order::Direction::BUY);
+        EXPECT_EQ(accepted->original_quantity.get_quantity(), 40);
+        EXPECT_EQ(trade->aggressor_id, *taker_id);
+        EXPECT_EQ(trade->resting_id, *better_id);
+        EXPECT_EQ(trade->price, *better_price);
+        EXPECT_EQ(trade->deal_quantity.get_quantity(), 40);
+        EXPECT_EQ(trade->aggressor_direction, llme::Order::Direction::BUY);
+        EXPECT_EQ(events[0].input_seq, 3);
+        EXPECT_EQ(events[1].input_seq, 3);
+        EXPECT_EQ(events[0].event_seq, 5);
+        EXPECT_EQ(events[1].event_seq, 6);
+
+        EXPECT_TRUE(book.contains(*earlier_id));
+        EXPECT_TRUE(book.contains(*better_id));
+        auto earlier_remaining = book.remaining_quantity(*earlier_id);
+        auto better_remaining = book.remaining_quantity(*better_id);
+        ASSERT_TRUE(earlier_remaining.has_value());
+        ASSERT_TRUE(better_remaining.has_value());
+        EXPECT_EQ(earlier_remaining->get_quantity(), 100);
+        EXPECT_EQ(better_remaining->get_quantity(), 60);
+        EXPECT_FALSE(book.contains(*taker_id));
+        EXPECT_FALSE(book.remaining_quantity(*taker_id).has_value());
+
+        auto best_ask = book.best_ask();
+        ASSERT_TRUE(best_ask.has_value());
+        EXPECT_EQ(*best_ask, *better_price);
+        EXPECT_FALSE(book.best_bid().has_value());
+}
+
+TEST(OrderBookTest, SellMatchesBetterBidBeforeEarlierWorseBid) {
+        llme::OrderBook book;
+        auto earlier_id = llme::OrderId::create_id(10);
+        auto better_id = llme::OrderId::create_id(90);
+        auto taker_id = llme::OrderId::create_id(20);
+        auto worse_price = llme::Price::create_price(1000);
+        auto better_price = llme::Price::create_price(1002);
+        ASSERT_TRUE(earlier_id.has_value());
+        ASSERT_TRUE(better_id.has_value());
+        ASSERT_TRUE(taker_id.has_value());
+        ASSERT_TRUE(worse_price.has_value());
+        ASSERT_TRUE(better_price.has_value());
+
+        auto first = book.add_limit(
+            {*earlier_id, *worse_price, llme::Quantity{100}, llme::Order::Direction::BUY}, 1);
+        auto second = book.add_limit(
+            {*better_id, *better_price, llme::Quantity{100}, llme::Order::Direction::BUY}, 2);
+        ASSERT_EQ(first.size(), 2);
+        ASSERT_EQ(second.size(), 2);
+
+        auto events = book.add_limit(
+            {*taker_id, *worse_price, llme::Quantity{40}, llme::Order::Direction::SELL}, 3);
+
+        ASSERT_EQ(events.size(), 2);
+        auto *accepted = std::get_if<llme::OrderAccepted>(&events[0].payload);
+        auto *trade = std::get_if<llme::TradeExecuted>(&events[1].payload);
+        ASSERT_NE(accepted, nullptr);
+        ASSERT_NE(trade, nullptr);
+
+        EXPECT_EQ(accepted->order_id, *taker_id);
+        EXPECT_EQ(accepted->price, *worse_price);
+        EXPECT_EQ(accepted->direction, llme::Order::Direction::SELL);
+        EXPECT_EQ(accepted->original_quantity.get_quantity(), 40);
+        EXPECT_EQ(trade->aggressor_id, *taker_id);
+        EXPECT_EQ(trade->resting_id, *better_id);
+        EXPECT_EQ(trade->price, *better_price);
+        EXPECT_EQ(trade->deal_quantity.get_quantity(), 40);
+        EXPECT_EQ(trade->aggressor_direction, llme::Order::Direction::SELL);
+        EXPECT_EQ(events[0].input_seq, 3);
+        EXPECT_EQ(events[1].input_seq, 3);
+        EXPECT_EQ(events[0].event_seq, 5);
+        EXPECT_EQ(events[1].event_seq, 6);
+
+        EXPECT_TRUE(book.contains(*earlier_id));
+        EXPECT_TRUE(book.contains(*better_id));
+        auto earlier_remaining = book.remaining_quantity(*earlier_id);
+        auto better_remaining = book.remaining_quantity(*better_id);
+        ASSERT_TRUE(earlier_remaining.has_value());
+        ASSERT_TRUE(better_remaining.has_value());
+        EXPECT_EQ(earlier_remaining->get_quantity(), 100);
+        EXPECT_EQ(better_remaining->get_quantity(), 60);
+        EXPECT_FALSE(book.contains(*taker_id));
+        EXPECT_FALSE(book.remaining_quantity(*taker_id).has_value());
+
+        auto best_bid = book.best_bid();
+        ASSERT_TRUE(best_bid.has_value());
+        EXPECT_EQ(*best_bid, *better_price);
+        EXPECT_FALSE(book.best_ask().has_value());
+}
+
+TEST(OrderBookTest, BuySweepsAskLevelsUntilLimitThenRests) {
+        llme::OrderBook book;
+
+        struct Input {
+                std::uint64_t id;
+                std::int64_t price;
+                std::uint64_t quantity;
+        };
+        const Input asks[] = {
+            {40, 1003, 100},
+            {20, 1001, 50},
+            {10, 1000, 20},
         };
 
-        for (const auto& failed_id : failed_ids) {
-            auto result = book.cancel(failed_id);
-            EXPECT_FALSE(result.has_value());
-            EXPECT_FALSE(book.contains(failed_id));
-            EXPECT_FALSE(book.remaining_quantity(failed_id).has_value());
+        std::uint64_t input_seq = 1;
+        for (const auto &input : asks) {
+                auto id = llme::OrderId::create_id(input.id);
+                auto price = llme::Price::create_price(input.price);
+                ASSERT_TRUE(id.has_value());
+                ASSERT_TRUE(price.has_value());
 
-            EXPECT_TRUE(book.contains(*keeper_id));
-            auto remaining = book.remaining_quantity(*keeper_id);
-            ASSERT_TRUE(remaining.has_value());
-            EXPECT_EQ(remaining->get_quantity(), 100);
-
-            auto best = buying ? book.best_bid() : book.best_ask();
-            ASSERT_TRUE(best.has_value());
-            EXPECT_EQ(*best, *keeper_price);
-            if (buying) {
-                EXPECT_FALSE(book.best_ask().has_value());
-            } else {
-                EXPECT_FALSE(book.best_bid().has_value());
-            }
+                auto added = book.add_limit(
+                    {*id, *price, llme::Quantity{input.quantity}, llme::Order::Direction::SELL},
+                    input_seq++);
+                ASSERT_EQ(added.size(), 2);
         }
 
-        // 已有 6 个挂单事件和 2 个新增/成交事件。
-        // 当前 cancel(ID) 不生成事件，失败撤单也不能消耗事件序号。
-        auto next = book.add_limit(
-            {*next_id, *keeper_price, llme::Quantity{1}, direction}, 5);
-        ASSERT_EQ(next.size(), 2);
-        ASSERT_TRUE(std::holds_alternative<llme::OrderAccepted>(
-            next[0].payload));
-        ASSERT_TRUE(std::holds_alternative<llme::OrderRested>(
-            next[1].payload));
-        EXPECT_EQ(next[0].input_seq, 5);
-        EXPECT_EQ(next[1].input_seq, 5);
-        EXPECT_EQ(next[0].event_seq, 9);
-        EXPECT_EQ(next[1].event_seq, 10);
+        auto taker_id = llme::OrderId::create_id(99);
+        auto limit = llme::Price::create_price(1001);
+        auto low_id = llme::OrderId::create_id(10);
+        auto limit_id = llme::OrderId::create_id(20);
+        auto untouched_id = llme::OrderId::create_id(40);
+        ASSERT_TRUE(taker_id.has_value());
+        ASSERT_TRUE(limit.has_value());
+        ASSERT_TRUE(low_id.has_value());
+        ASSERT_TRUE(limit_id.has_value());
+        ASSERT_TRUE(untouched_id.has_value());
 
-        EXPECT_TRUE(book.contains(*next_id));
-        auto remaining = book.remaining_quantity(*next_id);
+        auto events = book.add_limit(
+            {*taker_id, *limit, llme::Quantity{100}, llme::Order::Direction::BUY}, 4);
+
+        ASSERT_EQ(events.size(), 4);
+        auto *accepted = std::get_if<llme::OrderAccepted>(&events[0].payload);
+        auto *trade1 = std::get_if<llme::TradeExecuted>(&events[1].payload);
+        auto *trade2 = std::get_if<llme::TradeExecuted>(&events[2].payload);
+        auto *rested = std::get_if<llme::OrderRested>(&events[3].payload);
+        ASSERT_NE(accepted, nullptr);
+        ASSERT_NE(trade1, nullptr);
+        ASSERT_NE(trade2, nullptr);
+        ASSERT_NE(rested, nullptr);
+
+        EXPECT_EQ(accepted->order_id, *taker_id);
+        EXPECT_EQ(accepted->direction, llme::Order::Direction::BUY);
+        EXPECT_EQ(accepted->price, *limit);
+        EXPECT_EQ(accepted->original_quantity.get_quantity(), 100);
+
+        EXPECT_EQ(trade1->aggressor_id, *taker_id);
+        EXPECT_EQ(trade1->resting_id, *low_id);
+        EXPECT_EQ(trade1->price.get_price(), 1000);
+        EXPECT_EQ(trade1->deal_quantity.get_quantity(), 20);
+        EXPECT_EQ(trade1->aggressor_direction, llme::Order::Direction::BUY);
+        EXPECT_EQ(trade2->aggressor_id, *taker_id);
+        EXPECT_EQ(trade2->resting_id, *limit_id);
+        EXPECT_EQ(trade2->price.get_price(), 1001);
+        EXPECT_EQ(trade2->deal_quantity.get_quantity(), 50);
+        EXPECT_EQ(trade2->aggressor_direction, llme::Order::Direction::BUY);
+
+        EXPECT_EQ(rested->order_id, *taker_id);
+        EXPECT_EQ(rested->direction, llme::Order::Direction::BUY);
+        EXPECT_EQ(rested->price, *limit);
+        EXPECT_EQ(rested->remaining_quantity.get_quantity(), 30);
+        EXPECT_EQ(trade1->deal_quantity.get_quantity() + trade2->deal_quantity.get_quantity() +
+                      rested->remaining_quantity.get_quantity(),
+                  100);
+
+        for (std::size_t i = 0; i < events.size(); ++i) {
+                EXPECT_EQ(events[i].input_seq, 4);
+                EXPECT_EQ(events[i].event_seq, 7 + i);
+        }
+
+        EXPECT_FALSE(book.contains(*low_id));
+        EXPECT_FALSE(book.contains(*limit_id));
+        EXPECT_FALSE(book.remaining_quantity(*low_id).has_value());
+        EXPECT_FALSE(book.remaining_quantity(*limit_id).has_value());
+        EXPECT_TRUE(book.contains(*untouched_id));
+        EXPECT_TRUE(book.contains(*taker_id));
+
+        auto untouched = book.remaining_quantity(*untouched_id);
+        auto remaining = book.remaining_quantity(*taker_id);
+        ASSERT_TRUE(untouched.has_value());
         ASSERT_TRUE(remaining.has_value());
-        EXPECT_EQ(remaining->get_quantity(), 1);
-    }
+        EXPECT_EQ(untouched->get_quantity(), 100);
+        EXPECT_EQ(remaining->get_quantity(), 30);
+
+        auto best_bid = book.best_bid();
+        auto best_ask = book.best_ask();
+        ASSERT_TRUE(best_bid.has_value());
+        ASSERT_TRUE(best_ask.has_value());
+        EXPECT_EQ(best_bid->get_price(), 1001);
+        EXPECT_EQ(best_ask->get_price(), 1003);
+        EXPECT_TRUE(*best_bid < *best_ask);
+}
+
+TEST(OrderBookTest, SellSweepsBidLevelsUntilLimitThenRests) {
+        llme::OrderBook book;
+
+        struct Input {
+                std::uint64_t id;
+                std::int64_t price;
+                std::uint64_t quantity;
+        };
+        const Input bids[] = {
+            {40, 999, 100},
+            {20, 1001, 50},
+            {10, 1002, 20},
+        };
+
+        std::uint64_t input_seq = 1;
+        for (const auto &input : bids) {
+                auto id = llme::OrderId::create_id(input.id);
+                auto price = llme::Price::create_price(input.price);
+                ASSERT_TRUE(id.has_value());
+                ASSERT_TRUE(price.has_value());
+
+                auto added = book.add_limit(
+                    {*id, *price, llme::Quantity{input.quantity}, llme::Order::Direction::BUY},
+                    input_seq++);
+                ASSERT_EQ(added.size(), 2);
+        }
+
+        auto taker_id = llme::OrderId::create_id(99);
+        auto limit = llme::Price::create_price(1001);
+        auto high_id = llme::OrderId::create_id(10);
+        auto limit_id = llme::OrderId::create_id(20);
+        auto untouched_id = llme::OrderId::create_id(40);
+        ASSERT_TRUE(taker_id.has_value());
+        ASSERT_TRUE(limit.has_value());
+        ASSERT_TRUE(high_id.has_value());
+        ASSERT_TRUE(limit_id.has_value());
+        ASSERT_TRUE(untouched_id.has_value());
+
+        auto events = book.add_limit(
+            {*taker_id, *limit, llme::Quantity{100}, llme::Order::Direction::SELL}, 4);
+
+        ASSERT_EQ(events.size(), 4);
+        auto *accepted = std::get_if<llme::OrderAccepted>(&events[0].payload);
+        auto *trade1 = std::get_if<llme::TradeExecuted>(&events[1].payload);
+        auto *trade2 = std::get_if<llme::TradeExecuted>(&events[2].payload);
+        auto *rested = std::get_if<llme::OrderRested>(&events[3].payload);
+        ASSERT_NE(accepted, nullptr);
+        ASSERT_NE(trade1, nullptr);
+        ASSERT_NE(trade2, nullptr);
+        ASSERT_NE(rested, nullptr);
+
+        EXPECT_EQ(accepted->order_id, *taker_id);
+        EXPECT_EQ(accepted->direction, llme::Order::Direction::SELL);
+        EXPECT_EQ(accepted->price, *limit);
+        EXPECT_EQ(accepted->original_quantity.get_quantity(), 100);
+
+        EXPECT_EQ(trade1->aggressor_id, *taker_id);
+        EXPECT_EQ(trade1->resting_id, *high_id);
+        EXPECT_EQ(trade1->price.get_price(), 1002);
+        EXPECT_EQ(trade1->deal_quantity.get_quantity(), 20);
+        EXPECT_EQ(trade1->aggressor_direction, llme::Order::Direction::SELL);
+        EXPECT_EQ(trade2->aggressor_id, *taker_id);
+        EXPECT_EQ(trade2->resting_id, *limit_id);
+        EXPECT_EQ(trade2->price.get_price(), 1001);
+        EXPECT_EQ(trade2->deal_quantity.get_quantity(), 50);
+        EXPECT_EQ(trade2->aggressor_direction, llme::Order::Direction::SELL);
+
+        EXPECT_EQ(rested->order_id, *taker_id);
+        EXPECT_EQ(rested->direction, llme::Order::Direction::SELL);
+        EXPECT_EQ(rested->price, *limit);
+        EXPECT_EQ(rested->remaining_quantity.get_quantity(), 30);
+        EXPECT_EQ(trade1->deal_quantity.get_quantity() + trade2->deal_quantity.get_quantity() +
+                      rested->remaining_quantity.get_quantity(),
+                  100);
+
+        for (std::size_t i = 0; i < events.size(); ++i) {
+                EXPECT_EQ(events[i].input_seq, 4);
+                EXPECT_EQ(events[i].event_seq, 7 + i);
+        }
+
+        EXPECT_FALSE(book.contains(*high_id));
+        EXPECT_FALSE(book.contains(*limit_id));
+        EXPECT_FALSE(book.remaining_quantity(*high_id).has_value());
+        EXPECT_FALSE(book.remaining_quantity(*limit_id).has_value());
+        EXPECT_TRUE(book.contains(*untouched_id));
+        EXPECT_TRUE(book.contains(*taker_id));
+
+        auto untouched = book.remaining_quantity(*untouched_id);
+        auto remaining = book.remaining_quantity(*taker_id);
+        ASSERT_TRUE(untouched.has_value());
+        ASSERT_TRUE(remaining.has_value());
+        EXPECT_EQ(untouched->get_quantity(), 100);
+        EXPECT_EQ(remaining->get_quantity(), 30);
+
+        auto best_bid = book.best_bid();
+        auto best_ask = book.best_ask();
+        ASSERT_TRUE(best_bid.has_value());
+        ASSERT_TRUE(best_ask.has_value());
+        EXPECT_EQ(best_bid->get_price(), 999);
+        EXPECT_EQ(best_ask->get_price(), 1001);
+        EXPECT_TRUE(*best_bid < *best_ask);
+}
+
+TEST(OrderBookTest, SweepAllLevelsClearsBookInBothDirections) {
+        for (auto aggressor_direction :
+             {llme::Order::Direction::BUY, llme::Order::Direction::SELL}) {
+                llme::OrderBook book;
+                const bool buying = aggressor_direction == llme::Order::Direction::BUY;
+                auto resting_direction =
+                    buying ? llme::Order::Direction::SELL : llme::Order::Direction::BUY;
+
+                struct Input {
+                        std::uint64_t id;
+                        std::int64_t price;
+                        std::uint64_t quantity;
+                };
+                const Input inputs[] = {
+                    {90, 1000, 20},
+                    {10, 1001, 30},
+                    {50, 1001, 40},
+                };
+
+                std::uint64_t input_seq = 1;
+                for (const auto &input : inputs) {
+                        auto id = llme::OrderId::create_id(input.id);
+                        auto price = llme::Price::create_price(input.price);
+                        ASSERT_TRUE(id.has_value());
+                        ASSERT_TRUE(price.has_value());
+
+                        auto added = book.add_limit(
+                            {*id, *price, llme::Quantity{input.quantity}, resting_direction},
+                            input_seq++);
+                        ASSERT_EQ(added.size(), 2);
+                }
+
+                auto taker_id = llme::OrderId::create_id(99);
+                auto limit = llme::Price::create_price(buying ? 1001 : 1000);
+                ASSERT_TRUE(taker_id.has_value());
+                ASSERT_TRUE(limit.has_value());
+
+                auto events =
+                    book.add_limit({*taker_id, *limit, llme::Quantity{90}, aggressor_direction}, 4);
+
+                ASSERT_EQ(events.size(), 4);
+                auto *accepted = std::get_if<llme::OrderAccepted>(&events[0].payload);
+                ASSERT_NE(accepted, nullptr);
+                EXPECT_EQ(accepted->order_id, *taker_id);
+                EXPECT_EQ(accepted->price, *limit);
+                EXPECT_EQ(accepted->direction, aggressor_direction);
+                EXPECT_EQ(accepted->original_quantity.get_quantity(), 90);
+
+                const std::uint64_t expected_ids[] = {
+                    buying ? 90u : 10u,
+                    buying ? 10u : 50u,
+                    buying ? 50u : 90u,
+                };
+                const std::int64_t expected_prices[] = {
+                    buying ? 1000 : 1001,
+                    1001,
+                    buying ? 1001 : 1000,
+                };
+                const std::uint64_t expected_quantities[] = {
+                    buying ? 20u : 30u,
+                    buying ? 30u : 40u,
+                    buying ? 40u : 20u,
+                };
+
+                std::uint64_t total_filled = 0;
+                for (std::size_t i = 0; i < 3; ++i) {
+                        auto *trade = std::get_if<llme::TradeExecuted>(&events[i + 1].payload);
+                        ASSERT_NE(trade, nullptr);
+                        EXPECT_EQ(trade->aggressor_id, *taker_id);
+                        EXPECT_EQ(trade->resting_id.id(), expected_ids[i]);
+                        EXPECT_EQ(trade->price.get_price(), expected_prices[i]);
+                        EXPECT_EQ(trade->deal_quantity.get_quantity(), expected_quantities[i]);
+                        EXPECT_EQ(trade->aggressor_direction, aggressor_direction);
+                        total_filled += trade->deal_quantity.get_quantity();
+                }
+                EXPECT_EQ(total_filled, 90);
+
+                for (std::size_t i = 0; i < events.size(); ++i) {
+                        EXPECT_EQ(events[i].input_seq, 4);
+                        EXPECT_EQ(events[i].event_seq, 7 + i);
+                }
+
+                for (const auto &input : inputs) {
+                        auto id = llme::OrderId::create_id(input.id);
+                        ASSERT_TRUE(id.has_value());
+                        EXPECT_FALSE(book.contains(*id));
+                        EXPECT_FALSE(book.remaining_quantity(*id).has_value());
+                }
+                EXPECT_FALSE(book.contains(*taker_id));
+                EXPECT_FALSE(book.remaining_quantity(*taker_id).has_value());
+                EXPECT_FALSE(book.best_bid().has_value());
+                EXPECT_FALSE(book.best_ask().has_value());
+        }
+}
+
+// helper_function to test cancel at different position of 3 rested orders
+static void CheckGlobalCancelAtPosition(std::size_t canceled_position) {
+        ASSERT_LT(canceled_position, 3);
+
+        for (auto direction : {llme::Order::Direction::BUY, llme::Order::Direction::SELL}) {
+                llme::OrderBook book;
+                auto price = llme::Price::create_price(1000);
+                ASSERT_TRUE(price.has_value());
+
+                const std::uint64_t raw_ids[] = {90, 10, 40};
+                const std::uint64_t quantities[] = {100, 50, 30};
+
+                for (std::size_t i = 0; i < 3; ++i) {
+                        auto id = llme::OrderId::create_id(raw_ids[i]);
+                        ASSERT_TRUE(id.has_value());
+
+                        auto events = book.add_limit(
+                            {*id, *price, llme::Quantity{quantities[i]}, direction}, i + 1);
+                        ASSERT_EQ(events.size(), 2);
+                        ASSERT_TRUE(book.contains(*id));
+                }
+
+                auto canceled_id = llme::OrderId::create_id(raw_ids[canceled_position]);
+                ASSERT_TRUE(canceled_id.has_value());
+
+                auto canceled = book.cancel(*canceled_id);
+                ASSERT_TRUE(canceled.has_value());
+                EXPECT_EQ(canceled->get_quantity(), quantities[canceled_position]);
+                EXPECT_FALSE(book.contains(*canceled_id));
+                EXPECT_FALSE(book.remaining_quantity(*canceled_id).has_value());
+
+                std::vector<std::uint64_t> surviving_ids;
+                std::vector<std::uint64_t> surviving_quantities;
+                std::uint64_t surviving_total = 0;
+
+                for (std::size_t i = 0; i < 3; ++i) {
+                        if (i == canceled_position) {
+                                continue;
+                        }
+
+                        auto id = llme::OrderId::create_id(raw_ids[i]);
+                        ASSERT_TRUE(id.has_value());
+                        EXPECT_TRUE(book.contains(*id));
+                        auto remaining = book.remaining_quantity(*id);
+                        ASSERT_TRUE(remaining.has_value());
+                        EXPECT_EQ(remaining->get_quantity(), quantities[i]);
+
+                        surviving_ids.push_back(raw_ids[i]);
+                        surviving_quantities.push_back(quantities[i]);
+                        surviving_total += quantities[i];
+                }
+
+                auto best =
+                    direction == llme::Order::Direction::BUY ? book.best_bid() : book.best_ask();
+                ASSERT_TRUE(best.has_value());
+                EXPECT_EQ(*best, *price);
+                if (direction == llme::Order::Direction::BUY) {
+                        EXPECT_FALSE(book.best_ask().has_value());
+                } else {
+                        EXPECT_FALSE(book.best_bid().has_value());
+                }
+
+                auto taker_id = llme::OrderId::create_id(99);
+                ASSERT_TRUE(taker_id.has_value());
+                auto taker_direction = direction == llme::Order::Direction::BUY
+                                           ? llme::Order::Direction::SELL
+                                           : llme::Order::Direction::BUY;
+
+                auto events = book.add_limit(
+                    {*taker_id, *price, llme::Quantity{surviving_total}, taker_direction}, 4);
+
+                ASSERT_EQ(events.size(), 3);
+                auto *accepted = std::get_if<llme::OrderAccepted>(&events[0].payload);
+                ASSERT_NE(accepted, nullptr);
+                EXPECT_EQ(accepted->order_id, *taker_id);
+                EXPECT_EQ(accepted->price, *price);
+                EXPECT_EQ(accepted->direction, taker_direction);
+                EXPECT_EQ(accepted->original_quantity.get_quantity(), surviving_total);
+
+                std::uint64_t total_filled = 0;
+                for (std::size_t i = 0; i < surviving_ids.size(); ++i) {
+                        auto *trade = std::get_if<llme::TradeExecuted>(&events[i + 1].payload);
+                        ASSERT_NE(trade, nullptr);
+                        EXPECT_EQ(trade->aggressor_id, *taker_id);
+                        EXPECT_EQ(trade->resting_id.id(), surviving_ids[i]);
+                        EXPECT_EQ(trade->price, *price);
+                        EXPECT_EQ(trade->deal_quantity.get_quantity(), surviving_quantities[i]);
+                        EXPECT_EQ(trade->aggressor_direction, taker_direction);
+                        total_filled += trade->deal_quantity.get_quantity();
+                }
+                EXPECT_EQ(total_filled, surviving_total);
+
+                // doesn't produce the event_seq。
+                for (std::size_t i = 0; i < events.size(); ++i) {
+                        EXPECT_EQ(events[i].input_seq, 4);
+                        EXPECT_EQ(events[i].event_seq, 7 + i);
+                }
+
+                for (auto raw_id : raw_ids) {
+                        auto id = llme::OrderId::create_id(raw_id);
+                        ASSERT_TRUE(id.has_value());
+                        EXPECT_FALSE(book.contains(*id));
+                        EXPECT_FALSE(book.remaining_quantity(*id).has_value());
+                }
+                EXPECT_FALSE(book.contains(*taker_id));
+                EXPECT_FALSE(book.remaining_quantity(*taker_id).has_value());
+                EXPECT_FALSE(book.best_bid().has_value());
+                EXPECT_FALSE(book.best_ask().has_value());
+        }
+}
+
+TEST(OrderBookTest, CancelFrontByGlobalId) { CheckGlobalCancelAtPosition(0); }
+
+TEST(OrderBookTest, CancelMiddleByGlobalId) { CheckGlobalCancelAtPosition(1); }
+
+TEST(OrderBookTest, CancelTailByGlobalId) { CheckGlobalCancelAtPosition(2); }
+
+TEST(OrderBookTest, CancelPartiallyFilledOrderByGlobalId) {
+        for (auto direction : {llme::Order::Direction::BUY, llme::Order::Direction::SELL}) {
+                llme::OrderBook book;
+                auto maker_id = llme::OrderId::create_id(90);
+                auto taker_id = llme::OrderId::create_id(10);
+                auto price = llme::Price::create_price(1000);
+                ASSERT_TRUE(maker_id.has_value());
+                ASSERT_TRUE(taker_id.has_value());
+                ASSERT_TRUE(price.has_value());
+
+                auto opposite = direction == llme::Order::Direction::BUY
+                                    ? llme::Order::Direction::SELL
+                                    : llme::Order::Direction::BUY;
+
+                auto added = book.add_limit({*maker_id, *price, llme::Quantity{100}, direction}, 1);
+                ASSERT_EQ(added.size(), 2);
+
+                auto filled = book.add_limit({*taker_id, *price, llme::Quantity{30}, opposite}, 2);
+                ASSERT_EQ(filled.size(), 2);
+                auto *trade = std::get_if<llme::TradeExecuted>(&filled[1].payload);
+                ASSERT_NE(trade, nullptr);
+                EXPECT_EQ(trade->aggressor_id, *taker_id);
+                EXPECT_EQ(trade->resting_id, *maker_id);
+                EXPECT_EQ(trade->price, *price);
+                EXPECT_EQ(trade->deal_quantity.get_quantity(), 30);
+                EXPECT_EQ(trade->aggressor_direction, opposite);
+
+                auto remaining = book.remaining_quantity(*maker_id);
+                ASSERT_TRUE(remaining.has_value());
+                ASSERT_EQ(remaining->get_quantity(), 70);
+
+                auto canceled = book.cancel(*maker_id);
+                ASSERT_TRUE(canceled.has_value());
+                EXPECT_EQ(canceled->get_quantity(), 70);
+                EXPECT_EQ(trade->deal_quantity.get_quantity() + canceled->get_quantity(), 100);
+
+                EXPECT_FALSE(book.contains(*maker_id));
+                EXPECT_FALSE(book.remaining_quantity(*maker_id).has_value());
+                EXPECT_FALSE(book.contains(*taker_id));
+                EXPECT_FALSE(book.remaining_quantity(*taker_id).has_value());
+                EXPECT_FALSE(book.best_bid().has_value());
+                EXPECT_FALSE(book.best_ask().has_value());
+        }
+}
+
+TEST(OrderBookTest, CancelLastOrderAtBestLevelUpdatesBestPrice) {
+        for (auto direction : {llme::Order::Direction::BUY, llme::Order::Direction::SELL}) {
+                llme::OrderBook book;
+                const bool buying = direction == llme::Order::Direction::BUY;
+
+                auto best_id = llme::OrderId::create_id(90);
+                auto other_id = llme::OrderId::create_id(10);
+                auto best_price = llme::Price::create_price(buying ? 1002 : 1000);
+                auto other_price = llme::Price::create_price(buying ? 1000 : 1002);
+                ASSERT_TRUE(best_id.has_value());
+                ASSERT_TRUE(other_id.has_value());
+                ASSERT_TRUE(best_price.has_value());
+                ASSERT_TRUE(other_price.has_value());
+
+                auto first =
+                    book.add_limit({*best_id, *best_price, llme::Quantity{100}, direction}, 1);
+                auto second =
+                    book.add_limit({*other_id, *other_price, llme::Quantity{50}, direction}, 2);
+                ASSERT_EQ(first.size(), 2);
+                ASSERT_EQ(second.size(), 2);
+
+                auto best = buying ? book.best_bid() : book.best_ask();
+                ASSERT_TRUE(best.has_value());
+                ASSERT_EQ(*best, *best_price);
+
+                auto canceled = book.cancel(*best_id);
+                ASSERT_TRUE(canceled.has_value());
+                EXPECT_EQ(canceled->get_quantity(), 100);
+                EXPECT_FALSE(book.contains(*best_id));
+                EXPECT_FALSE(book.remaining_quantity(*best_id).has_value());
+
+                best = buying ? book.best_bid() : book.best_ask();
+                ASSERT_TRUE(best.has_value());
+                EXPECT_EQ(*best, *other_price);
+                EXPECT_TRUE(book.contains(*other_id));
+                auto remaining = book.remaining_quantity(*other_id);
+                ASSERT_TRUE(remaining.has_value());
+                EXPECT_EQ(remaining->get_quantity(), 50);
+
+                if (buying) {
+                        EXPECT_FALSE(book.best_ask().has_value());
+                } else {
+                        EXPECT_FALSE(book.best_bid().has_value());
+                }
+
+                auto canceled_other = book.cancel(*other_id);
+                ASSERT_TRUE(canceled_other.has_value());
+                EXPECT_EQ(canceled_other->get_quantity(), 50);
+                EXPECT_FALSE(book.contains(*other_id));
+                EXPECT_FALSE(book.remaining_quantity(*other_id).has_value());
+                EXPECT_FALSE(book.best_bid().has_value());
+                EXPECT_FALSE(book.best_ask().has_value());
+        }
+}
+
+TEST(OrderBookTest, FailedGlobalCancelsPreserveBookAndEventSequence) {
+        for (auto direction : {llme::Order::Direction::BUY, llme::Order::Direction::SELL}) {
+                llme::OrderBook book;
+                const bool buying = direction == llme::Order::Direction::BUY;
+                auto opposite = buying ? llme::Order::Direction::SELL : llme::Order::Direction::BUY;
+
+                auto keeper_id = llme::OrderId::create_id(1);
+                auto canceled_id = llme::OrderId::create_id(2);
+                auto filled_id = llme::OrderId::create_id(3);
+                auto taker_id = llme::OrderId::create_id(4);
+                auto next_id = llme::OrderId::create_id(5);
+                auto missing_id = llme::OrderId::create_id(99);
+                auto keeper_price = llme::Price::create_price(1000);
+                auto better_price = llme::Price::create_price(buying ? 1001 : 999);
+                ASSERT_TRUE(keeper_id.has_value());
+                ASSERT_TRUE(canceled_id.has_value());
+                ASSERT_TRUE(filled_id.has_value());
+                ASSERT_TRUE(taker_id.has_value());
+                ASSERT_TRUE(next_id.has_value());
+                ASSERT_TRUE(missing_id.has_value());
+                ASSERT_TRUE(keeper_price.has_value());
+                ASSERT_TRUE(better_price.has_value());
+
+                auto first =
+                    book.add_limit({*keeper_id, *keeper_price, llme::Quantity{100}, direction}, 1);
+                auto second =
+                    book.add_limit({*canceled_id, *keeper_price, llme::Quantity{50}, direction}, 2);
+                auto third =
+                    book.add_limit({*filled_id, *better_price, llme::Quantity{20}, direction}, 3);
+                ASSERT_EQ(first.size(), 2);
+                ASSERT_EQ(second.size(), 2);
+                ASSERT_EQ(third.size(), 2);
+
+                auto canceled = book.cancel(*canceled_id);
+                ASSERT_TRUE(canceled.has_value());
+                ASSERT_EQ(canceled->get_quantity(), 50);
+
+                auto filled =
+                    book.add_limit({*taker_id, *better_price, llme::Quantity{20}, opposite}, 4);
+                ASSERT_EQ(filled.size(), 2);
+                auto *trade = std::get_if<llme::TradeExecuted>(&filled[1].payload);
+                ASSERT_NE(trade, nullptr);
+                ASSERT_EQ(trade->resting_id, *filled_id);
+                EXPECT_EQ(trade->aggressor_id, *taker_id);
+                EXPECT_EQ(trade->price, *better_price);
+                EXPECT_EQ(trade->deal_quantity.get_quantity(), 20);
+                EXPECT_EQ(trade->aggressor_direction, opposite);
+
+                const llme::OrderId failed_ids[] = {*missing_id, *canceled_id, *filled_id,
+                                                    *taker_id};
+
+                for (const auto &failed_id : failed_ids) {
+                        auto result = book.cancel(failed_id);
+                        EXPECT_FALSE(result.has_value());
+                        EXPECT_FALSE(book.contains(failed_id));
+                        EXPECT_FALSE(book.remaining_quantity(failed_id).has_value());
+
+                        EXPECT_TRUE(book.contains(*keeper_id));
+                        auto remaining = book.remaining_quantity(*keeper_id);
+                        ASSERT_TRUE(remaining.has_value());
+                        EXPECT_EQ(remaining->get_quantity(), 100);
+
+                        auto best = buying ? book.best_bid() : book.best_ask();
+                        ASSERT_TRUE(best.has_value());
+                        EXPECT_EQ(*best, *keeper_price);
+                        if (buying) {
+                                EXPECT_FALSE(book.best_ask().has_value());
+                        } else {
+                                EXPECT_FALSE(book.best_bid().has_value());
+                        }
+                }
+
+                // 已有 6 个挂单事件和 2 个新增/成交事件。
+                // 当前 cancel(ID) 不生成事件，失败撤单也不能消耗事件序号。
+                auto next =
+                    book.add_limit({*next_id, *keeper_price, llme::Quantity{1}, direction}, 5);
+                ASSERT_EQ(next.size(), 2);
+                ASSERT_TRUE(std::holds_alternative<llme::OrderAccepted>(next[0].payload));
+                ASSERT_TRUE(std::holds_alternative<llme::OrderRested>(next[1].payload));
+                EXPECT_EQ(next[0].input_seq, 5);
+                EXPECT_EQ(next[1].input_seq, 5);
+                EXPECT_EQ(next[0].event_seq, 9);
+                EXPECT_EQ(next[1].event_seq, 10);
+
+                EXPECT_TRUE(book.contains(*next_id));
+                auto remaining = book.remaining_quantity(*next_id);
+                ASSERT_TRUE(remaining.has_value());
+                EXPECT_EQ(remaining->get_quantity(), 1);
+        }
 }
 
 TEST(OrderBookTest, FixedCommandSequenceProducesDeterministicResults) {
-    llme::OrderBook first_book;
-    llme::OrderBook second_book;
+        llme::OrderBook first_book;
+        llme::OrderBook second_book;
 
-    // 比较每个事件的全部业务字段及两个序号。
-    auto expect_same_events = [](
-        const std::vector<llme::Event>& first,
-        const std::vector<llme::Event>& second) {
-        ASSERT_EQ(first.size(), second.size());
+        // 比较每个事件的全部业务字段及两个序号。
+        auto expect_same_events = [](const std::vector<llme::Event> &first,
+                                     const std::vector<llme::Event> &second) {
+                ASSERT_EQ(first.size(), second.size());
 
-        for (std::size_t i = 0; i < first.size(); ++i) {
-            EXPECT_EQ(first[i].input_seq, second[i].input_seq);
-            EXPECT_EQ(first[i].event_seq, second[i].event_seq);
-            ASSERT_EQ(first[i].payload.index(), second[i].payload.index());
+                for (std::size_t i = 0; i < first.size(); ++i) {
+                        EXPECT_EQ(first[i].input_seq, second[i].input_seq);
+                        EXPECT_EQ(first[i].event_seq, second[i].event_seq);
+                        ASSERT_EQ(first[i].payload.index(), second[i].payload.index());
 
-            if (const auto* a =
-                    std::get_if<llme::OrderAccepted>(&first[i].payload)) {
-                const auto* b =
-                    std::get_if<llme::OrderAccepted>(&second[i].payload);
-                ASSERT_NE(b, nullptr);
-                EXPECT_EQ(a->order_id, b->order_id);
-                EXPECT_EQ(a->direction, b->direction);
-                EXPECT_EQ(a->price, b->price);
-                EXPECT_EQ(a->original_quantity, b->original_quantity);
-            } else if (const auto* a =
-                           std::get_if<llme::OrderRejected>(&first[i].payload)) {
-                const auto* b =
-                    std::get_if<llme::OrderRejected>(&second[i].payload);
-                ASSERT_NE(b, nullptr);
-                EXPECT_EQ(a->order_id, b->order_id);
-                EXPECT_EQ(a->failure, b->failure);
-            } else if (const auto* a =
-                           std::get_if<llme::TradeExecuted>(&first[i].payload)) {
-                const auto* b =
-                    std::get_if<llme::TradeExecuted>(&second[i].payload);
-                ASSERT_NE(b, nullptr);
-                EXPECT_EQ(a->aggressor_id, b->aggressor_id);
-                EXPECT_EQ(a->resting_id, b->resting_id);
-                EXPECT_EQ(a->price, b->price);
-                EXPECT_EQ(a->deal_quantity, b->deal_quantity);
-                EXPECT_EQ(a->aggressor_direction, b->aggressor_direction);
-            } else if (const auto* a =
-                           std::get_if<llme::OrderRested>(&first[i].payload)) {
-                const auto* b =
-                    std::get_if<llme::OrderRested>(&second[i].payload);
-                ASSERT_NE(b, nullptr);
-                EXPECT_EQ(a->order_id, b->order_id);
-                EXPECT_EQ(a->direction, b->direction);
-                EXPECT_EQ(a->price, b->price);
-                EXPECT_EQ(a->remaining_quantity, b->remaining_quantity);
-            } else {
-                FAIL() << "Unhandled event payload";
-            }
+                        if (const auto *a = std::get_if<llme::OrderAccepted>(&first[i].payload)) {
+                                const auto *b =
+                                    std::get_if<llme::OrderAccepted>(&second[i].payload);
+                                ASSERT_NE(b, nullptr);
+                                EXPECT_EQ(a->order_id, b->order_id);
+                                EXPECT_EQ(a->direction, b->direction);
+                                EXPECT_EQ(a->price, b->price);
+                                EXPECT_EQ(a->original_quantity, b->original_quantity);
+                        } else if (const auto *a =
+                                       std::get_if<llme::OrderRejected>(&first[i].payload)) {
+                                const auto *b =
+                                    std::get_if<llme::OrderRejected>(&second[i].payload);
+                                ASSERT_NE(b, nullptr);
+                                EXPECT_EQ(a->order_id, b->order_id);
+                                EXPECT_EQ(a->failure, b->failure);
+                        } else if (const auto *a =
+                                       std::get_if<llme::TradeExecuted>(&first[i].payload)) {
+                                const auto *b =
+                                    std::get_if<llme::TradeExecuted>(&second[i].payload);
+                                ASSERT_NE(b, nullptr);
+                                EXPECT_EQ(a->aggressor_id, b->aggressor_id);
+                                EXPECT_EQ(a->resting_id, b->resting_id);
+                                EXPECT_EQ(a->price, b->price);
+                                EXPECT_EQ(a->deal_quantity, b->deal_quantity);
+                                EXPECT_EQ(a->aggressor_direction, b->aggressor_direction);
+                        } else if (const auto *a =
+                                       std::get_if<llme::OrderRested>(&first[i].payload)) {
+                                const auto *b = std::get_if<llme::OrderRested>(&second[i].payload);
+                                ASSERT_NE(b, nullptr);
+                                EXPECT_EQ(a->order_id, b->order_id);
+                                EXPECT_EQ(a->direction, b->direction);
+                                EXPECT_EQ(a->price, b->price);
+                                EXPECT_EQ(a->remaining_quantity, b->remaining_quantity);
+                        } else {
+                                FAIL() << "Unhandled event payload";
+                        }
+                }
+        };
+
+        auto id_a = llme::OrderId::create_id(1);
+        auto id_b = llme::OrderId::create_id(2);
+        auto id_c = llme::OrderId::create_id(3);
+        auto id_d = llme::OrderId::create_id(4);
+        auto id_e = llme::OrderId::create_id(5);
+        auto price_999 = llme::Price::create_price(999);
+        auto price_1000 = llme::Price::create_price(1000);
+        auto price_1001 = llme::Price::create_price(1001);
+        auto price_1002 = llme::Price::create_price(1002);
+        ASSERT_TRUE(id_a.has_value());
+        ASSERT_TRUE(id_b.has_value());
+        ASSERT_TRUE(id_c.has_value());
+        ASSERT_TRUE(id_d.has_value());
+        ASSERT_TRUE(id_e.has_value());
+        ASSERT_TRUE(price_999.has_value());
+        ASSERT_TRUE(price_1000.has_value());
+        ASSERT_TRUE(price_1001.has_value());
+        ASSERT_TRUE(price_1002.has_value());
+
+        const std::vector<llme::AddLimitCommand> commands = {
+            {*id_a, *price_1000, llme::Quantity{50}, llme::Order::Direction::SELL},
+            {*id_b, *price_1001, llme::Quantity{40}, llme::Order::Direction::SELL},
+            {*id_c, *price_1001, llme::Quantity{70}, llme::Order::Direction::BUY},
+            {*id_d, *price_999, llme::Quantity{30}, llme::Order::Direction::BUY},
+        };
+
+        std::uint64_t input_seq = 1;
+        for (const auto &command : commands) {
+                auto first = first_book.add_limit(command, input_seq);
+                auto second = second_book.add_limit(command, input_seq);
+                expect_same_events(first, second);
+                ++input_seq;
         }
-    };
 
-    auto id_a = llme::OrderId::create_id(1);
-    auto id_b = llme::OrderId::create_id(2);
-    auto id_c = llme::OrderId::create_id(3);
-    auto id_d = llme::OrderId::create_id(4);
-    auto id_e = llme::OrderId::create_id(5);
-    auto price_999 = llme::Price::create_price(999);
-    auto price_1000 = llme::Price::create_price(1000);
-    auto price_1001 = llme::Price::create_price(1001);
-    auto price_1002 = llme::Price::create_price(1002);
-    ASSERT_TRUE(id_a.has_value());
-    ASSERT_TRUE(id_b.has_value());
-    ASSERT_TRUE(id_c.has_value());
-    ASSERT_TRUE(id_d.has_value());
-    ASSERT_TRUE(id_e.has_value());
-    ASSERT_TRUE(price_999.has_value());
-    ASSERT_TRUE(price_1000.has_value());
-    ASSERT_TRUE(price_1001.has_value());
-    ASSERT_TRUE(price_1002.has_value());
+        auto canceled_first = first_book.cancel(*id_d);
+        auto canceled_second = second_book.cancel(*id_d);
+        ASSERT_TRUE(canceled_first.has_value());
+        ASSERT_TRUE(canceled_second.has_value());
+        EXPECT_EQ(canceled_first->get_quantity(), 30);
+        EXPECT_EQ(*canceled_first, *canceled_second);
 
-    const std::vector<llme::AddLimitCommand> commands = {
-        {*id_a, *price_1000, llme::Quantity{50}, llme::Order::Direction::SELL},
-        {*id_b, *price_1001, llme::Quantity{40}, llme::Order::Direction::SELL},
-        {*id_c, *price_1001, llme::Quantity{70}, llme::Order::Direction::BUY},
-        {*id_d, *price_999, llme::Quantity{30}, llme::Order::Direction::BUY},
-    };
+        // 已撤销的 ID 再次新增，两个订单簿都必须拒绝。
+        llme::AddLimitCommand reused{*id_d, *price_999, llme::Quantity{10},
+                                     llme::Order::Direction::BUY};
+        auto rejected_first = first_book.add_limit(reused, 5);
+        auto rejected_second = second_book.add_limit(reused, 5);
+        ASSERT_EQ(rejected_first.size(), 1);
+        ASSERT_EQ(rejected_second.size(), 1);
+        ASSERT_TRUE(std::holds_alternative<llme::OrderRejected>(rejected_first[0].payload));
+        expect_same_events(rejected_first, rejected_second);
 
-    std::uint64_t input_seq = 1;
-    for (const auto& command : commands) {
-        auto first = first_book.add_limit(command, input_seq);
-        auto second = second_book.add_limit(command, input_seq);
-        expect_same_events(first, second);
-        ++input_seq;
-    }
+        llme::AddLimitCommand final_command{*id_e, *price_1002, llme::Quantity{25},
+                                            llme::Order::Direction::SELL};
+        auto final_first = first_book.add_limit(final_command, 6);
+        auto final_second = second_book.add_limit(final_command, 6);
+        ASSERT_EQ(final_first.size(), 2);
+        ASSERT_EQ(final_second.size(), 2);
+        expect_same_events(final_first, final_second);
 
-    auto canceled_first = first_book.cancel(*id_d);
-    auto canceled_second = second_book.cancel(*id_d);
-    ASSERT_TRUE(canceled_first.has_value());
-    ASSERT_TRUE(canceled_second.has_value());
-    EXPECT_EQ(canceled_first->get_quantity(), 30);
-    EXPECT_EQ(*canceled_first, *canceled_second);
+        auto first_bid = first_book.best_bid();
+        auto second_bid = second_book.best_bid();
+        EXPECT_FALSE(first_bid.has_value());
+        EXPECT_FALSE(second_bid.has_value());
 
-    // 已撤销的 ID 再次新增，两个订单簿都必须拒绝。
-    llme::AddLimitCommand reused{
-        *id_d, *price_999, llme::Quantity{10}, llme::Order::Direction::BUY};
-    auto rejected_first = first_book.add_limit(reused, 5);
-    auto rejected_second = second_book.add_limit(reused, 5);
-    ASSERT_EQ(rejected_first.size(), 1);
-    ASSERT_EQ(rejected_second.size(), 1);
-    ASSERT_TRUE(std::holds_alternative<llme::OrderRejected>(
-        rejected_first[0].payload));
-    expect_same_events(rejected_first, rejected_second);
+        auto first_ask = first_book.best_ask();
+        auto second_ask = second_book.best_ask();
+        ASSERT_TRUE(first_ask.has_value());
+        ASSERT_TRUE(second_ask.has_value());
+        EXPECT_EQ(*first_ask, *price_1001);
+        EXPECT_EQ(*first_ask, *second_ask);
 
-    llme::AddLimitCommand final_command{
-        *id_e, *price_1002, llme::Quantity{25}, llme::Order::Direction::SELL};
-    auto final_first = first_book.add_limit(final_command, 6);
-    auto final_second = second_book.add_limit(final_command, 6);
-    ASSERT_EQ(final_first.size(), 2);
-    ASSERT_EQ(final_second.size(), 2);
-    expect_same_events(final_first, final_second);
+        const llme::OrderId ids[] = {*id_a, *id_b, *id_c, *id_d, *id_e};
+        const bool expected_active[] = {false, true, false, false, true};
+        const std::uint64_t expected_remaining[] = {0, 20, 0, 0, 25};
 
-    auto first_bid = first_book.best_bid();
-    auto second_bid = second_book.best_bid();
-    EXPECT_FALSE(first_bid.has_value());
-    EXPECT_FALSE(second_bid.has_value());
+        for (std::size_t i = 0; i < 5; ++i) {
+                EXPECT_EQ(first_book.contains(ids[i]), expected_active[i]);
+                EXPECT_EQ(second_book.contains(ids[i]), expected_active[i]);
 
-    auto first_ask = first_book.best_ask();
-    auto second_ask = second_book.best_ask();
-    ASSERT_TRUE(first_ask.has_value());
-    ASSERT_TRUE(second_ask.has_value());
-    EXPECT_EQ(*first_ask, *price_1001);
-    EXPECT_EQ(*first_ask, *second_ask);
+                auto first_remaining = first_book.remaining_quantity(ids[i]);
+                auto second_remaining = second_book.remaining_quantity(ids[i]);
+                ASSERT_EQ(first_remaining.has_value(), expected_active[i]);
+                ASSERT_EQ(second_remaining.has_value(), expected_active[i]);
 
-    const llme::OrderId ids[] = {*id_a, *id_b, *id_c, *id_d, *id_e};
-    const bool expected_active[] = {false, true, false, false, true};
-    const std::uint64_t expected_remaining[] = {0, 20, 0, 0, 25};
-
-    for (std::size_t i = 0; i < 5; ++i) {
-        EXPECT_EQ(first_book.contains(ids[i]), expected_active[i]);
-        EXPECT_EQ(second_book.contains(ids[i]), expected_active[i]);
-
-        auto first_remaining = first_book.remaining_quantity(ids[i]);
-        auto second_remaining = second_book.remaining_quantity(ids[i]);
-        ASSERT_EQ(first_remaining.has_value(), expected_active[i]);
-        ASSERT_EQ(second_remaining.has_value(), expected_active[i]);
-
-        if (expected_active[i]) {
-            EXPECT_EQ(first_remaining->get_quantity(), expected_remaining[i]);
-            EXPECT_EQ(*first_remaining, *second_remaining);
+                if (expected_active[i]) {
+                        EXPECT_EQ(first_remaining->get_quantity(), expected_remaining[i]);
+                        EXPECT_EQ(*first_remaining, *second_remaining);
+                }
         }
-    }
+}
+
+TEST(OrderBookTest, SnapShotWithEmptyBook) {
+        llme::OrderBook emptyBook;
+        llme::BookSnapshot bookss = emptyBook.snapshot(5);
+        ASSERT_TRUE(bookss.bid_snapshot.empty());
+        ASSERT_TRUE(bookss.ask_snapshot.empty());
+}
+
+TEST(OrderBookTest, snapShotWithZeroDepth) {
+        llme::OrderBook book;
+
+        struct Input {
+                std::uint64_t id;
+                std::int64_t price;
+                std::uint64_t quantity;
+        };
+        const Input bids[] = {
+            {40, 999, 100},
+            {20, 1001, 50},
+            {10, 1002, 20},
+        };
+        const Input asks[] = {
+            {50, 1003, 100},
+            {60, 1004, 50},
+            {70, 1005, 20},
+        };
+        std::uint64_t input_seq = 1;
+        for (const auto &input : bids) {
+                auto id = llme::OrderId::create_id(input.id);
+                auto price = llme::Price::create_price(input.price);
+                ASSERT_TRUE(id.has_value());
+                ASSERT_TRUE(price.has_value());
+
+                auto added = book.add_limit(
+                    {*id, *price, llme::Quantity{input.quantity}, llme::Order::Direction::BUY},
+                    input_seq++);
+                ASSERT_EQ(added.size(), 2);
+        }
+
+        for (const auto &input : asks) {
+                auto id = llme::OrderId::create_id(input.id);
+                auto price = llme::Price::create_price(input.price);
+                ASSERT_TRUE(id.has_value());
+                ASSERT_TRUE(price.has_value());
+
+                auto added = book.add_limit(
+                    {*id, *price, llme::Quantity{input.quantity}, llme::Order::Direction::SELL},
+                    input_seq++);
+                ASSERT_EQ(added.size(), 2);
+        }
+
+        llme::BookSnapshot bookss = book.snapshot(0);
+        ASSERT_TRUE(bookss.bid_snapshot.empty());
+        ASSERT_TRUE(bookss.ask_snapshot.empty());
+
+        auto best_bid = book.best_bid();
+        auto best_ask = book.best_ask();
+        ASSERT_TRUE(best_bid.has_value());
+        ASSERT_TRUE(best_ask.has_value());
+        EXPECT_EQ(best_bid->get_price(), 1002);
+        EXPECT_EQ(best_ask->get_price(), 1003);
+
+        const Input all_orders[] = {
+            {40, 999, 100},  {20, 1001, 50}, {10, 1002, 20},
+            {50, 1003, 100}, {60, 1004, 50}, {70, 1005, 20},
+        };
+
+        for (const auto &input : all_orders) {
+                auto id = llme::OrderId::create_id(input.id);
+                ASSERT_TRUE(id.has_value());
+                EXPECT_TRUE(book.contains(*id));
+
+                auto remaining = book.remaining_quantity(*id);
+                ASSERT_TRUE(remaining.has_value());
+                EXPECT_EQ(remaining->get_quantity(), input.quantity);
+        }
+}
+
+TEST(OrderBookTest, SnapshotBidOnlyIncludesAllLevelsAndAggregatesOrders) {
+        llme::OrderBook book;
+
+        struct Input {
+                std::uint64_t id;
+                std::int64_t price;
+                std::uint64_t quantity;
+        };
+        const Input inputs[] = {
+            {1, 1001, 30},
+            {2, 999, 20},
+            {3, 1002, 10},
+            {4, 1001, 40},
+        };
+
+        std::uint64_t input_seq = 1;
+        for (const auto &input : inputs) {
+                auto id = llme::OrderId::create_id(input.id);
+                auto price = llme::Price::create_price(input.price);
+                ASSERT_TRUE(id.has_value());
+                ASSERT_TRUE(price.has_value());
+
+                auto events = book.add_limit(
+                    {*id, *price, llme::Quantity{input.quantity}, llme::Order::Direction::BUY},
+                    input_seq++);
+                ASSERT_EQ(events.size(), 2);
+                ASSERT_TRUE(std::holds_alternative<llme::OrderRested>(events[1].payload));
+        }
+
+        const auto snapshot = book.snapshot(10);
+        ASSERT_EQ(snapshot.bid_snapshot.size(), 3);
+        EXPECT_TRUE(snapshot.ask_snapshot.empty());
+
+        const std::int64_t prices[] = {1002, 1001, 999};
+        const std::uint64_t quantities[] = {10, 70, 20};
+        const std::size_t counts[] = {1, 2, 1};
+
+        for (std::size_t i = 0; i < 3; ++i) {
+                const auto &level = snapshot.bid_snapshot[i];
+                EXPECT_EQ(level.price.get_price(), prices[i]);
+                EXPECT_EQ(level.aggregate_left.get_quantity(), quantities[i]);
+                EXPECT_EQ(level.number_of_active_orders, counts[i]);
+        }
+}
+
+TEST(OrderBookTest, SnapshotAskOnlyIncludesAllLevelsAndAggregatesOrders) {
+        llme::OrderBook book;
+
+        struct Input {
+                std::uint64_t id;
+                std::int64_t price;
+                std::uint64_t quantity;
+        };
+        const Input inputs[] = {
+            {1, 1004, 30},
+            {2, 1006, 20},
+            {3, 1003, 10},
+            {4, 1004, 40},
+        };
+
+        std::uint64_t input_seq = 1;
+        for (const auto &input : inputs) {
+                auto id = llme::OrderId::create_id(input.id);
+                auto price = llme::Price::create_price(input.price);
+                ASSERT_TRUE(id.has_value());
+                ASSERT_TRUE(price.has_value());
+
+                auto events = book.add_limit(
+                    {*id, *price, llme::Quantity{input.quantity}, llme::Order::Direction::SELL},
+                    input_seq++);
+                ASSERT_EQ(events.size(), 2);
+                ASSERT_TRUE(std::holds_alternative<llme::OrderRested>(events[1].payload));
+        }
+
+        const auto snapshot = book.snapshot(10);
+        EXPECT_TRUE(snapshot.bid_snapshot.empty());
+        ASSERT_EQ(snapshot.ask_snapshot.size(), 3);
+
+        const std::int64_t prices[] = {1003, 1004, 1006};
+        const std::uint64_t quantities[] = {10, 70, 20};
+        const std::size_t counts[] = {1, 2, 1};
+
+        for (std::size_t i = 0; i < 3; ++i) {
+                const auto &level = snapshot.ask_snapshot[i];
+                EXPECT_EQ(level.price.get_price(), prices[i]);
+                EXPECT_EQ(level.aggregate_left.get_quantity(), quantities[i]);
+                EXPECT_EQ(level.number_of_active_orders, counts[i]);
+        }
+}
+
+TEST(OrderBookTest, SnapshotDepthLimitsEachSideIndependently) {
+        llme::OrderBook book;
+        using Direction = llme::Order::Direction;
+
+        struct Input {
+                std::uint64_t id;
+                std::int64_t price;
+                std::uint64_t quantity;
+                Direction direction;
+        };
+        const Input inputs[] = {
+            {1, 999, 10, Direction::BUY},   {2, 1002, 20, Direction::BUY},
+            {3, 1001, 30, Direction::BUY},  {4, 1005, 40, Direction::SELL},
+            {5, 1003, 50, Direction::SELL}, {6, 1004, 60, Direction::SELL},
+        };
+
+        std::uint64_t input_seq = 1;
+        for (const auto &input : inputs) {
+                auto id = llme::OrderId::create_id(input.id);
+                auto price = llme::Price::create_price(input.price);
+                ASSERT_TRUE(id.has_value());
+                ASSERT_TRUE(price.has_value());
+
+                auto events = book.add_limit(
+                    {*id, *price, llme::Quantity{input.quantity}, input.direction}, input_seq++);
+                ASSERT_EQ(events.size(), 2);
+                ASSERT_TRUE(std::holds_alternative<llme::OrderRested>(events[1].payload));
+        }
+
+        const auto snapshot = book.snapshot(2);
+        ASSERT_EQ(snapshot.bid_snapshot.size(), 2);
+        ASSERT_EQ(snapshot.ask_snapshot.size(), 2);
+
+        const std::int64_t bid_prices[] = {1002, 1001};
+        const std::uint64_t bid_quantities[] = {20, 30};
+        const std::int64_t ask_prices[] = {1003, 1004};
+        const std::uint64_t ask_quantities[] = {50, 60};
+
+        for (std::size_t i = 0; i < 2; ++i) {
+                const auto &bid = snapshot.bid_snapshot[i];
+                EXPECT_EQ(bid.price.get_price(), bid_prices[i]);
+                EXPECT_EQ(bid.aggregate_left.get_quantity(), bid_quantities[i]);
+                EXPECT_EQ(bid.number_of_active_orders, 1);
+
+                const auto &ask = snapshot.ask_snapshot[i];
+                EXPECT_EQ(ask.price.get_price(), ask_prices[i]);
+                EXPECT_EQ(ask.aggregate_left.get_quantity(), ask_quantities[i]);
+                EXPECT_EQ(ask.number_of_active_orders, 1);
+        }
+
+        // 被截断的档位仍保留在订单簿中。
+        auto omitted_bid_id = llme::OrderId::create_id(1);
+        auto omitted_ask_id = llme::OrderId::create_id(4);
+        ASSERT_TRUE(omitted_bid_id.has_value());
+        ASSERT_TRUE(omitted_ask_id.has_value());
+
+        EXPECT_TRUE(book.contains(*omitted_bid_id));
+        EXPECT_TRUE(book.contains(*omitted_ask_id));
+
+        auto bid_remaining = book.remaining_quantity(*omitted_bid_id);
+        auto ask_remaining = book.remaining_quantity(*omitted_ask_id);
+        ASSERT_TRUE(bid_remaining.has_value());
+        ASSERT_TRUE(ask_remaining.has_value());
+        EXPECT_EQ(bid_remaining->get_quantity(), 10);
+        EXPECT_EQ(ask_remaining->get_quantity(), 40);
+}
+
+TEST(OrderBookTest, SnapshotHandlesUnequalSideDepths) {
+        using Direction = llme::Order::Direction;
+
+        for (auto direction : {Direction::BUY, Direction::SELL}) {
+                llme::OrderBook book;
+                const bool buying = direction == Direction::BUY;
+                const auto opposite = buying ? Direction::SELL : Direction::BUY;
+
+                struct Input {
+                        std::uint64_t id;
+                        std::int64_t price;
+                        std::uint64_t quantity;
+                        Direction direction;
+                };
+                const Input inputs[] = {
+                    {1, buying ? 1000 : 1010, 10, direction},
+                    {2, buying ? 1001 : 1011, 20, direction},
+                    {3, buying ? 1002 : 1012, 30, direction},
+                    {4, buying ? 1010 : 1000, 40, opposite},
+                };
+
+                std::uint64_t input_seq = 1;
+                for (const auto &input : inputs) {
+                        auto id = llme::OrderId::create_id(input.id);
+                        auto price = llme::Price::create_price(input.price);
+                        ASSERT_TRUE(id.has_value());
+                        ASSERT_TRUE(price.has_value());
+
+                        auto events = book.add_limit(
+                            {*id, *price, llme::Quantity{input.quantity}, input.direction},
+                            input_seq++);
+                        ASSERT_EQ(events.size(), 2);
+                        ASSERT_TRUE(std::holds_alternative<llme::OrderRested>(events[1].payload));
+                }
+
+                const auto snapshot = book.snapshot(2);
+                const auto &longer = buying ? snapshot.bid_snapshot : snapshot.ask_snapshot;
+                const auto &shorter = buying ? snapshot.ask_snapshot : snapshot.bid_snapshot;
+
+                ASSERT_EQ(longer.size(), 2);
+                ASSERT_EQ(shorter.size(), 1);
+
+                EXPECT_EQ(longer[0].price.get_price(), buying ? 1002 : 1010);
+                EXPECT_EQ(longer[0].aggregate_left.get_quantity(), buying ? 30 : 10);
+                EXPECT_EQ(longer[0].number_of_active_orders, 1);
+
+                EXPECT_EQ(longer[1].price.get_price(), buying ? 1001 : 1011);
+                EXPECT_EQ(longer[1].aggregate_left.get_quantity(), 20);
+                EXPECT_EQ(longer[1].number_of_active_orders, 1);
+
+                EXPECT_EQ(shorter[0].price.get_price(), buying ? 1010 : 1000);
+                EXPECT_EQ(shorter[0].aggregate_left.get_quantity(), 40);
+                EXPECT_EQ(shorter[0].number_of_active_orders, 1);
+
+                // 极大深度也只返回实际存在的档位。
+                const auto full = book.snapshot(std::numeric_limits<std::size_t>::max());
+                const auto &full_longer = buying ? full.bid_snapshot : full.ask_snapshot;
+                const auto &full_shorter = buying ? full.ask_snapshot : full.bid_snapshot;
+                ASSERT_EQ(full_longer.size(), 3);
+                ASSERT_EQ(full_shorter.size(), 1);
+                EXPECT_EQ(full_longer[2].price.get_price(), buying ? 1000 : 1012);
+                EXPECT_EQ(full_longer[2].aggregate_left.get_quantity(), buying ? 10 : 30);
+                EXPECT_EQ(full_longer[2].number_of_active_orders, 1);
+        }
+}
+
+TEST(OrderBookTest, SnapshotUpdatesAfterPartialAndFullExecution) {
+        using Direction = llme::Order::Direction;
+
+        for (auto direction : {Direction::BUY, Direction::SELL}) {
+                llme::OrderBook book;
+                const bool buying = direction == Direction::BUY;
+                const auto opposite = buying ? Direction::SELL : Direction::BUY;
+
+                auto first_id = llme::OrderId::create_id(1);
+                auto second_id = llme::OrderId::create_id(2);
+                auto other_id = llme::OrderId::create_id(3);
+                auto taker_id = llme::OrderId::create_id(4);
+                auto next_taker_id = llme::OrderId::create_id(5);
+                auto price = llme::Price::create_price(1000);
+                auto other_price = llme::Price::create_price(buying ? 999 : 1001);
+                ASSERT_TRUE(first_id.has_value());
+                ASSERT_TRUE(second_id.has_value());
+                ASSERT_TRUE(other_id.has_value());
+                ASSERT_TRUE(taker_id.has_value());
+                ASSERT_TRUE(next_taker_id.has_value());
+                ASSERT_TRUE(price.has_value());
+                ASSERT_TRUE(other_price.has_value());
+
+                ASSERT_EQ(
+                    book.add_limit({*first_id, *price, llme::Quantity{30}, direction}, 1).size(),
+                    2);
+                ASSERT_EQ(
+                    book.add_limit({*second_id, *price, llme::Quantity{70}, direction}, 2).size(),
+                    2);
+                ASSERT_EQ(
+                    book.add_limit({*other_id, *other_price, llme::Quantity{20}, direction}, 3)
+                        .size(),
+                    2);
+
+                // 第一单完全成交，第二单部分成交，档位剩余 50。
+                auto events = book.add_limit({*taker_id, *price, llme::Quantity{50}, opposite}, 4);
+                ASSERT_EQ(events.size(), 3);
+                ASSERT_TRUE(std::holds_alternative<llme::OrderAccepted>(events[0].payload));
+
+                const auto *first_trade = std::get_if<llme::TradeExecuted>(&events[1].payload);
+                const auto *second_trade = std::get_if<llme::TradeExecuted>(&events[2].payload);
+                ASSERT_NE(first_trade, nullptr);
+                ASSERT_NE(second_trade, nullptr);
+
+                EXPECT_EQ(first_trade->aggressor_id, *taker_id);
+                EXPECT_EQ(first_trade->resting_id, *first_id);
+                EXPECT_EQ(first_trade->price, *price);
+                EXPECT_EQ(first_trade->deal_quantity.get_quantity(), 30);
+                EXPECT_EQ(first_trade->aggressor_direction, opposite);
+
+                EXPECT_EQ(second_trade->aggressor_id, *taker_id);
+                EXPECT_EQ(second_trade->resting_id, *second_id);
+                EXPECT_EQ(second_trade->price, *price);
+                EXPECT_EQ(second_trade->deal_quantity.get_quantity(), 20);
+                EXPECT_EQ(second_trade->aggressor_direction, opposite);
+
+                const auto partial = book.snapshot(10);
+                const auto &levels = buying ? partial.bid_snapshot : partial.ask_snapshot;
+                const auto &other_side = buying ? partial.ask_snapshot : partial.bid_snapshot;
+                ASSERT_EQ(levels.size(), 2);
+                EXPECT_TRUE(other_side.empty());
+
+                EXPECT_EQ(levels[0].price, *price);
+                EXPECT_EQ(levels[0].aggregate_left.get_quantity(), 50);
+                EXPECT_EQ(levels[0].number_of_active_orders, 1);
+                EXPECT_EQ(levels[1].price, *other_price);
+                EXPECT_EQ(levels[1].aggregate_left.get_quantity(), 20);
+                EXPECT_EQ(levels[1].number_of_active_orders, 1);
+                EXPECT_FALSE(book.contains(*first_id));
+                EXPECT_FALSE(book.contains(*taker_id));
+
+                // 再吃完最优档，下一档应成为快照首档。
+                auto final_events =
+                    book.add_limit({*next_taker_id, *price, llme::Quantity{50}, opposite}, 5);
+                ASSERT_EQ(final_events.size(), 2);
+                const auto *final_trade =
+                    std::get_if<llme::TradeExecuted>(&final_events[1].payload);
+                ASSERT_NE(final_trade, nullptr);
+                EXPECT_EQ(final_trade->aggressor_id, *next_taker_id);
+                EXPECT_EQ(final_trade->resting_id, *second_id);
+                EXPECT_EQ(final_trade->price, *price);
+                EXPECT_EQ(final_trade->deal_quantity.get_quantity(), 50);
+                EXPECT_EQ(final_trade->aggressor_direction, opposite);
+
+                const auto final_snapshot = book.snapshot(10);
+                const auto &final_levels =
+                    buying ? final_snapshot.bid_snapshot : final_snapshot.ask_snapshot;
+                const auto &final_other =
+                    buying ? final_snapshot.ask_snapshot : final_snapshot.bid_snapshot;
+                ASSERT_EQ(final_levels.size(), 1);
+                EXPECT_TRUE(final_other.empty());
+                EXPECT_EQ(final_levels[0].price, *other_price);
+                EXPECT_EQ(final_levels[0].aggregate_left.get_quantity(), 20);
+                EXPECT_EQ(final_levels[0].number_of_active_orders, 1);
+                EXPECT_FALSE(book.contains(*second_id));
+                EXPECT_FALSE(book.contains(*next_taker_id));
+        }
+}
+
+TEST(OrderBookTest, SnapshotUpdatesAfterCancellationUntilEmpty) {
+        using Direction = llme::Order::Direction;
+
+        for (auto direction : {Direction::BUY, Direction::SELL}) {
+                llme::OrderBook book;
+                const bool buying = direction == Direction::BUY;
+                EXPECT_TRUE(book.is_empty());
+
+                auto first_id = llme::OrderId::create_id(1);
+                auto second_id = llme::OrderId::create_id(2);
+                auto other_id = llme::OrderId::create_id(3);
+                auto price = llme::Price::create_price(1000);
+                auto other_price = llme::Price::create_price(buying ? 999 : 1001);
+                ASSERT_TRUE(first_id.has_value());
+                ASSERT_TRUE(second_id.has_value());
+                ASSERT_TRUE(other_id.has_value());
+                ASSERT_TRUE(price.has_value());
+                ASSERT_TRUE(other_price.has_value());
+
+                ASSERT_EQ(
+                    book.add_limit({*first_id, *price, llme::Quantity{30}, direction}, 1).size(),
+                    2);
+                ASSERT_EQ(
+                    book.add_limit({*second_id, *price, llme::Quantity{70}, direction}, 2).size(),
+                    2);
+                ASSERT_EQ(
+                    book.add_limit({*other_id, *other_price, llme::Quantity{20}, direction}, 3)
+                        .size(),
+                    2);
+                EXPECT_FALSE(book.is_empty());
+
+                auto canceled_first = book.cancel(*first_id);
+                ASSERT_TRUE(canceled_first.has_value());
+                EXPECT_EQ(canceled_first->get_quantity(), 30);
+
+                const auto after_first = book.snapshot(10);
+                const auto &levels = buying ? after_first.bid_snapshot : after_first.ask_snapshot;
+                ASSERT_EQ(levels.size(), 2);
+                EXPECT_EQ(levels[0].price, *price);
+                EXPECT_EQ(levels[0].aggregate_left.get_quantity(), 70);
+                EXPECT_EQ(levels[0].number_of_active_orders, 1);
+                EXPECT_EQ(levels[1].price, *other_price);
+                EXPECT_EQ(levels[1].aggregate_left.get_quantity(), 20);
+                EXPECT_EQ(levels[1].number_of_active_orders, 1);
+
+                auto canceled_second = book.cancel(*second_id);
+                ASSERT_TRUE(canceled_second.has_value());
+                EXPECT_EQ(canceled_second->get_quantity(), 70);
+
+                const auto after_second = book.snapshot(10);
+                const auto &remaining =
+                    buying ? after_second.bid_snapshot : after_second.ask_snapshot;
+                ASSERT_EQ(remaining.size(), 1);
+                EXPECT_EQ(remaining[0].price, *other_price);
+                EXPECT_EQ(remaining[0].aggregate_left.get_quantity(), 20);
+                EXPECT_EQ(remaining[0].number_of_active_orders, 1);
+                EXPECT_FALSE(book.is_empty());
+
+                auto canceled_other = book.cancel(*other_id);
+                ASSERT_TRUE(canceled_other.has_value());
+                EXPECT_EQ(canceled_other->get_quantity(), 20);
+
+                const auto empty = book.snapshot(10);
+                EXPECT_TRUE(empty.bid_snapshot.empty());
+                EXPECT_TRUE(empty.ask_snapshot.empty());
+                EXPECT_TRUE(book.is_empty());
+                EXPECT_FALSE(book.best_bid().has_value());
+                EXPECT_FALSE(book.best_ask().has_value());
+        }
+}
+
+TEST(OrderBookTest, SnapshotValuesAreIndependentOfBookAndOtherCopies) {
+        llme::OrderBook book;
+        auto id = llme::OrderId::create_id(1);
+        auto price = llme::Price::create_price(1000);
+        ASSERT_TRUE(id.has_value());
+        ASSERT_TRUE(price.has_value());
+
+        ASSERT_EQ(book.add_limit({*id, *price, llme::Quantity{30}, llme::Order::Direction::BUY}, 1)
+                      .size(),
+                  2);
+
+        const auto saved = book.snapshot(10);
+        ASSERT_EQ(saved.bid_snapshot.size(), 1);
+        EXPECT_TRUE(saved.ask_snapshot.empty());
+
+        auto edited = saved;
+        ASSERT_TRUE(edited.bid_snapshot[0].aggregate_left.try_subtract(llme::Quantity{10}));
+        edited.bid_snapshot[0].number_of_active_orders = 99;
+
+        // 修改副本，不影响另一份快照或原簿。
+        EXPECT_EQ(saved.bid_snapshot[0].aggregate_left.get_quantity(), 30);
+        EXPECT_EQ(saved.bid_snapshot[0].number_of_active_orders, 1);
+
+        const auto fresh = book.snapshot(10);
+        ASSERT_EQ(fresh.bid_snapshot.size(), 1);
+        EXPECT_EQ(fresh.bid_snapshot[0].price, *price);
+        EXPECT_EQ(fresh.bid_snapshot[0].aggregate_left.get_quantity(), 30);
+        EXPECT_EQ(fresh.bid_snapshot[0].number_of_active_orders, 1);
+
+        auto remaining = book.remaining_quantity(*id);
+        ASSERT_TRUE(remaining.has_value());
+        EXPECT_EQ(remaining->get_quantity(), 30);
+
+        edited.bid_snapshot.clear();
+        EXPECT_EQ(saved.bid_snapshot.size(), 1);
+
+        // 删除原簿中的订单和档位，旧快照仍保留原值。
+        auto canceled = book.cancel(*id);
+        ASSERT_TRUE(canceled.has_value());
+        EXPECT_EQ(canceled->get_quantity(), 30);
+        EXPECT_TRUE(book.is_empty());
+
+        const auto empty = book.snapshot(10);
+        EXPECT_TRUE(empty.bid_snapshot.empty());
+        EXPECT_TRUE(empty.ask_snapshot.empty());
+
+        ASSERT_EQ(saved.bid_snapshot.size(), 1);
+        EXPECT_EQ(saved.bid_snapshot[0].price, *price);
+        EXPECT_EQ(saved.bid_snapshot[0].aggregate_left.get_quantity(), 30);
+        EXPECT_EQ(saved.bid_snapshot[0].number_of_active_orders, 1);
+}
+
+TEST(OrderBookTest, FixedCommandSequenceProducesIdenticalFullSnapshots) {
+        llme::OrderBook first_book;
+        llme::OrderBook second_book;
+        using Direction = llme::Order::Direction;
+
+        auto id_a = llme::OrderId::create_id(1);
+        auto id_b = llme::OrderId::create_id(2);
+        auto id_c = llme::OrderId::create_id(3);
+        auto id_d = llme::OrderId::create_id(4);
+        auto id_e = llme::OrderId::create_id(5);
+        auto id_f = llme::OrderId::create_id(6);
+        auto p999 = llme::Price::create_price(999);
+        auto p1000 = llme::Price::create_price(1000);
+        auto p1001 = llme::Price::create_price(1001);
+        auto p1002 = llme::Price::create_price(1002);
+        ASSERT_TRUE(id_a.has_value());
+        ASSERT_TRUE(id_b.has_value());
+        ASSERT_TRUE(id_c.has_value());
+        ASSERT_TRUE(id_d.has_value());
+        ASSERT_TRUE(id_e.has_value());
+        ASSERT_TRUE(id_f.has_value());
+        ASSERT_TRUE(p999.has_value());
+        ASSERT_TRUE(p1000.has_value());
+        ASSERT_TRUE(p1001.has_value());
+        ASSERT_TRUE(p1002.has_value());
+
+        const llme::AddLimitCommand commands[] = {
+            {*id_a, *p1000, llme::Quantity{30}, Direction::SELL},
+            {*id_b, *p1001, llme::Quantity{70}, Direction::SELL},
+            {*id_c, *p1001, llme::Quantity{50}, Direction::BUY},
+            {*id_d, *p999, llme::Quantity{10}, Direction::BUY},
+            {*id_e, *p1002, llme::Quantity{40}, Direction::SELL},
+            {*id_f, *p1001, llme::Quantity{15}, Direction::SELL},
+        };
+
+        auto expect_same_snapshot = [](const llme::BookSnapshot &first,
+                                       const llme::BookSnapshot &second) {
+                ASSERT_EQ(first.bid_snapshot.size(), second.bid_snapshot.size());
+                ASSERT_EQ(first.ask_snapshot.size(), second.ask_snapshot.size());
+
+                for (std::size_t i = 0; i < first.bid_snapshot.size(); ++i) {
+                        EXPECT_EQ(first.bid_snapshot[i].price, second.bid_snapshot[i].price);
+                        EXPECT_EQ(first.bid_snapshot[i].aggregate_left,
+                                  second.bid_snapshot[i].aggregate_left);
+                        EXPECT_EQ(first.bid_snapshot[i].number_of_active_orders,
+                                  second.bid_snapshot[i].number_of_active_orders);
+                }
+                for (std::size_t i = 0; i < first.ask_snapshot.size(); ++i) {
+                        EXPECT_EQ(first.ask_snapshot[i].price, second.ask_snapshot[i].price);
+                        EXPECT_EQ(first.ask_snapshot[i].aggregate_left,
+                                  second.ask_snapshot[i].aggregate_left);
+                        EXPECT_EQ(first.ask_snapshot[i].number_of_active_orders,
+                                  second.ask_snapshot[i].number_of_active_orders);
+                }
+        };
+
+        std::uint64_t input_seq = 1;
+        for (const auto &command : commands) {
+                auto first_events = first_book.add_limit(command, input_seq);
+                auto second_events = second_book.add_limit(command, input_seq);
+                ASSERT_EQ(first_events.size(), second_events.size());
+
+                expect_same_snapshot(first_book.snapshot(10), second_book.snapshot(10));
+                ++input_seq;
+        }
+
+        auto first_cancel = first_book.cancel(*id_e);
+        auto second_cancel = second_book.cancel(*id_e);
+        ASSERT_TRUE(first_cancel.has_value());
+        ASSERT_TRUE(second_cancel.has_value());
+        EXPECT_EQ(first_cancel->get_quantity(), 40);
+        EXPECT_EQ(*first_cancel, *second_cancel);
+
+        const auto first = first_book.snapshot(10);
+        const auto second = second_book.snapshot(10);
+        expect_same_snapshot(first, second);
+
+        // 同时检查已知预期，避免两个实现产生相同错误而漏检。
+        ASSERT_EQ(first.bid_snapshot.size(), 1);
+        ASSERT_EQ(first.ask_snapshot.size(), 1);
+        ASSERT_EQ(second.bid_snapshot.size(), 1);
+        ASSERT_EQ(second.ask_snapshot.size(), 1);
+
+        EXPECT_EQ(first.bid_snapshot[0].price, *p999);
+        EXPECT_EQ(first.bid_snapshot[0].aggregate_left.get_quantity(), 10);
+        EXPECT_EQ(first.bid_snapshot[0].number_of_active_orders, 1);
+
+        EXPECT_EQ(first.ask_snapshot[0].price, *p1001);
+        EXPECT_EQ(first.ask_snapshot[0].aggregate_left.get_quantity(), 65);
+        EXPECT_EQ(first.ask_snapshot[0].number_of_active_orders, 2);
 }

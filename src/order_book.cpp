@@ -286,3 +286,29 @@ llme::OrderBook::add_limit(const llme::AddLimitCommand &add_command,
                 throw std::logic_error("History adding failed");
         return events;
 }
+
+bool llme::OrderBook::is_empty() const { return order_location_index.empty(); }
+
+llme::BookSnapshot llme::OrderBook::snapshot(std::size_t depth) const {
+        BookSnapshot bookss{};
+        if (depth == 0)
+                return bookss;
+        if (is_empty())
+                return bookss;
+        std::size_t actual_bid_depth = depth < bid_side.size() ? depth : bid_side.size();
+        std::size_t actual_ask_depth = depth < ask_side.size() ? depth : ask_side.size();
+        auto bid_level_iter = bid_side.begin();
+        for (std::size_t i = 0; i < actual_bid_depth; ++i, ++bid_level_iter) {
+                bookss.bid_snapshot.emplace_back(bid_level_iter->first,
+                                                 bid_level_iter->second.query_left(),
+                                                 bid_level_iter->second.query_order_number());
+        }
+
+        auto ask_level_iter = ask_side.begin();
+        for (std::size_t i = 0; i < actual_ask_depth; ++i, ++ask_level_iter) {
+                bookss.ask_snapshot.emplace_back(ask_level_iter->first,
+                                                 ask_level_iter->second.query_left(),
+                                                 ask_level_iter->second.query_order_number());
+        }
+        return bookss;
+};
