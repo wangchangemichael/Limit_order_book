@@ -312,3 +312,34 @@ llme::BookSnapshot llme::OrderBook::snapshot(std::size_t depth) const {
         }
         return bookss;
 };
+
+
+std::optional<llme::LevelSnapshot> llme::OrderBook::query_level(llme::Order::Direction direction, llme::Price price) const
+{
+        if (direction == llme::Order::Direction::BUY)
+        {
+                auto bid_iter = bid_side.find(price);
+                if (bid_iter == bid_side.end()) return std::nullopt;
+                return llme::LevelSnapshot{price, bid_iter->second.query_left(), bid_iter->second.query_order_number()};
+        }
+        else{
+                auto ask_iter = ask_side.find(price);
+                if (ask_iter == ask_side.end()) return std::nullopt;
+                return llme::LevelSnapshot{price, ask_iter->second.query_left(), ask_iter->second.query_order_number()};
+        }
+}
+
+std::optional<llme::PriceDifference> llme::OrderBook::spread() const
+{
+        auto bid = best_bid();
+        auto ask = best_ask();
+        if (!bid.has_value() || !ask.has_value())
+        {
+                return std::nullopt;
+        }
+
+        return llme::PriceDifference{ask->get_price() - bid->get_price()};
+}
+
+
+

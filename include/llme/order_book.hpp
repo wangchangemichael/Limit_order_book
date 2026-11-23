@@ -38,6 +38,11 @@ struct BookSnapshot {
         std::vector<LevelSnapshot> ask_snapshot;
 };
 
+struct PriceDifference
+{
+        std::int64_t value;
+};
+
 class OrderBook {
       public:
         OrderBook() = default;
@@ -59,6 +64,10 @@ class OrderBook {
 
         bool is_empty() const;
 
+        std::optional<llme::LevelSnapshot> query_level(llme::Order::Direction, llme::Price) const;
+
+        std::optional<llme::PriceDifference> spread() const;
+
       private:
         std::map<llme::Price, llme::PriceLevel, std::greater<llme::Price>> bid_side;
         std::map<llme::Price, llme::PriceLevel, std::less<llme::Price>> ask_side;
@@ -73,6 +82,8 @@ class OrderBook {
         bool rest_order(const llme::Order &);
 
         void append_event(std::vector<llme::Event> &, std::uint64_t, llme::EventPayload);
+        
+
 };
 
 } // namespace llme
