@@ -115,7 +115,7 @@ std::optional<llme::Quantity> llme::OrderBook::remaining_quantity(llme::OrderId 
         return location.handle.left();
 }
 
-std::optional<llme::Quantity> llme::OrderBook::cancel(llme::OrderId order_id) {
+std::optional<llme::Quantity> llme::OrderBook::cancel_active(llme::OrderId order_id) {
         auto index_iter = order_location_index.find(order_id);
         if (index_iter == order_location_index.end())
                 return std::nullopt;
@@ -143,6 +143,20 @@ std::optional<llme::Quantity> llme::OrderBook::cancel(llme::OrderId order_id) {
                 level_cleaning(direction, p);
         }
         return cancel_res;
+}
+
+std::vector<llme::Event> llme::OrderBook::cancel(const llme::CancelCommand &cc,
+                                                 std::uint64_t input_seq) {
+        std::vector<llme::Event> event_res;
+        llme::OrderId order_id = cc.id;
+        auto cancel_res = cancel_active(order_id);
+        if (!cancel_res.has_value()) {
+                append_event(event_res, input_seq,
+                             llme::CancelFailure{order_id, llme::Failure::ORDER_NOT_FOUND});
+        } else {
+                append_event(event_res, input_seq, llme::CancelSuccess{order_id, *cancel_res});
+        }
+        return event_res;
 }
 
 void llme::OrderBook::append_event(std::vector<llme::Event> &event_vec, std::uint64_t input_seq,
@@ -313,33 +327,29 @@ llme::BookSnapshot llme::OrderBook::snapshot(std::size_t depth) const {
         return bookss;
 };
 
-
-std::optional<llme::LevelSnapshot> llme::OrderBook::query_level(llme::Order::Direction direction, llme::Price price) const
-{
-        if (direction == llme::Order::Direction::BUY)
-        {
+std::optional<llme::LevelSnapshot> llme::OrderBook::query_level(llme::Order::Direction direction,
+                                                                llme::Price price) const {
+        if (direction == llme::Order::Direction::BUY) {
                 auto bid_iter = bid_side.find(price);
-                if (bid_iter == bid_side.end()) return std::nullopt;
-                return llme::LevelSnapshot{price, bid_iter->second.query_left(), bid_iter->second.query_order_number()};
-        }
-        else{
+                if (bid_iter == bid_side.end())
+                        return std::nullopt;
+                return llme::LevelSnapshot{price, bid_iter->second.query_left(),
+                                           bid_iter->second.query_order_number()};
+        } else {
                 auto ask_iter = ask_side.find(price);
-                if (ask_iter == ask_side.end()) return std::nullopt;
-                return llme::LevelSnapshot{price, ask_iter->second.query_left(), ask_iter->second.query_order_number()};
+                if (ask_iter == ask_side.end())
+                        return std::nullopt;
+                return llme::LevelSnapshot{price, ask_iter->second.query_left(),
+                                           ask_iter->second.query_order_number()};
         }
 }
 
-std::optional<llme::PriceDifference> llme::OrderBook::spread() const
-{
+std::optional<llme::PriceDifference> llme::OrderBook::spread() const {
         auto bid = best_bid();
         auto ask = best_ask();
-        if (!bid.has_value() || !ask.has_value())
-        {
+        if (!bid.has_value() || !ask.has_value()) {
                 return std::nullopt;
         }
 
         return llme::PriceDifference{ask->get_price() - bid->get_price()};
 }
-
-
-

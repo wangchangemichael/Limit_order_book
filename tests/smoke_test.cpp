@@ -13,6 +13,34 @@
 
 TEST(Smoketest, BasicArithmetic) { EXPECT_EQ(2 + 3, 5); }
 
+static std::optional<llme::Quantity> CancelForTest(llme::OrderBook &book, llme::OrderId id,
+                                                   std::uint64_t input_seq,
+                                                   std::uint64_t expected_event_seq) {
+        const auto events = book.cancel(llme::CancelCommand{id}, input_seq);
+
+        if (events.size() != 1) {
+                ADD_FAILURE() << "Cancel must produce exactly one event";
+                return std::nullopt;
+        }
+
+        EXPECT_EQ(events[0].input_seq, input_seq);
+        EXPECT_EQ(events[0].event_seq, expected_event_seq);
+
+        if (const auto *success = std::get_if<llme::CancelSuccess>(&events[0].payload)) {
+                EXPECT_EQ(success->id, id);
+                return success->canceled_quantity;
+        }
+
+        if (const auto *failure = std::get_if<llme::CancelFailure>(&events[0].payload)) {
+                EXPECT_EQ(failure->id, id);
+                EXPECT_EQ(failure->reason, llme::Failure::ORDER_NOT_FOUND);
+                return std::nullopt;
+        }
+
+        ADD_FAILURE() << "Unexpected cancel event payload";
+        return std::nullopt;
+}
+
 TEST(OrderIdTest, RefuseZeros) {
         auto result = llme::OrderId::create_id(0);
         EXPECT_FALSE(result.has_value());
@@ -1766,102 +1794,111 @@ TEST(OrderCmdTest, IdWithCancelCommand) {
 }
 
 TEST(CommandProcessingTest, CheckCancelSuccess) {
+        llme::OrderBook book;
         auto price = llme::Price::create_price(1025);
-        ASSERT_TRUE(price.has_value());
-        llme::PriceLevel level(*price, llme::Order::Direction::BUY);
-
         auto id = llme::OrderId::create_id(42);
+        ASSERT_TRUE(price.has_value());
         ASSERT_TRUE(id.has_value());
 
-        llme::Quantity initial_quantity(100);
+        auto added =
+            book.add_limit({*id, *price, llme::Quantity{100}, llme::Order::Direction::BUY}, 1);
+        ASSERT_EQ(added.size(), 2);
 
-        auto order =
-            llme::Order::create_order(*id, initial_quantity, *price, llme::Order::Direction::BUY);
-        ASSERT_TRUE(order.has_value());
+        auto events = llme::process_cancel(book, llme::CancelCommand{*id}, 2);
+        ASSERT_EQ(events.size(), 1);
+        EXPECT_EQ(events[0].input_seq, 2);
+        EXPECT_EQ(events[0].event_seq, 3);
 
-        bool insert_succeeded = level.insert(*order);
-        ASSERT_TRUE(insert_succeeded);
+        const auto *success = std::get_if<llme::CancelSuccess>(&events[0].payload);
+        ASSERT_NE(success, nullptr);
+        EXPECT_EQ(success->id, *id);
+        EXPECT_EQ(success->canceled_quantity.get_quantity(), 100);
 
-        llme::CancelCommand cc{*id};
-
-        llme::CancelEvent cancel_succeeded = llme::process_cancel(level, cc, 1);
-        llme::CancelSuccess *CancelSuccessPtr = std::get_if<llme::CancelSuccess>(&cancel_succeeded);
-        ASSERT_TRUE(CancelSuccessPtr);
-        EXPECT_EQ(CancelSuccessPtr->input_seq, 1);
-        EXPECT_EQ(CancelSuccessPtr->id.id(), 42);
-        EXPECT_EQ(CancelSuccessPtr->canceled_quantity.get_quantity(), 100);
-        EXPECT_TRUE(level.is_empty());
-        EXPECT_EQ(level.query_left().get_quantity(), 0);
-        EXPECT_EQ(level.query_order_number(), 0);
+        EXPECT_TRUE(book.is_empty());
+        EXPECT_FALSE(book.contains(*id));
+        EXPECT_FALSE(book.remaining_quantity(*id).has_value());
+        EXPECT_FALSE(book.query_level(llme::Order::Direction::BUY, *price).has_value());
 }
 
 TEST(CommandProcessingTest, CancelMissingOrderProducesFailure) {
+        llme::OrderBook book;
         auto price = llme::Price::create_price(1025);
-        ASSERT_TRUE(price.has_value());
-
         auto existing_id = llme::OrderId::create_id(42);
         auto missing_id = llme::OrderId::create_id(99);
+        ASSERT_TRUE(price.has_value());
         ASSERT_TRUE(existing_id.has_value());
         ASSERT_TRUE(missing_id.has_value());
 
-        auto order = llme::Order::create_order(*existing_id, llme::Quantity{100}, *price,
-                                               llme::Order::Direction::BUY);
-        ASSERT_TRUE(order.has_value());
+        auto added = book.add_limit(
+            {*existing_id, *price, llme::Quantity{100}, llme::Order::Direction::BUY}, 1);
+        ASSERT_EQ(added.size(), 2);
 
-        llme::PriceLevel level{*price, llme::Order::Direction::BUY};
-        ASSERT_TRUE(level.insert(*order));
+        auto events = llme::process_cancel(book, llme::CancelCommand{*missing_id}, 2);
+        ASSERT_EQ(events.size(), 1);
+        EXPECT_EQ(events[0].input_seq, 2);
+        EXPECT_EQ(events[0].event_seq, 3);
 
-        llme::CancelCommand command{*missing_id};
-        auto event = llme::process_cancel(level, command, 1);
-
-        auto *failure = std::get_if<llme::CancelFailure>(&event);
+        const auto *failure = std::get_if<llme::CancelFailure>(&events[0].payload);
         ASSERT_NE(failure, nullptr);
-        EXPECT_EQ(failure->input_seq, 1);
         EXPECT_EQ(failure->id, *missing_id);
         EXPECT_EQ(failure->reason, llme::Failure::ORDER_NOT_FOUND);
 
-        EXPECT_FALSE(level.is_empty());
-        EXPECT_EQ(level.query_order_number(), 1);
-        EXPECT_EQ(level.query_left().get_quantity(), 100);
-        EXPECT_EQ(level.query_price().get_price(), 1025);
-        EXPECT_EQ(level.query_direction(), llme::Order::Direction::BUY);
+        EXPECT_TRUE(book.contains(*existing_id));
+        EXPECT_FALSE(book.contains(*missing_id));
 
-        auto front_id = level.front_id();
-        ASSERT_TRUE(front_id.has_value());
-        EXPECT_EQ(*front_id, *existing_id);
+        const auto level = book.query_level(llme::Order::Direction::BUY, *price);
+        ASSERT_TRUE(level.has_value());
+        EXPECT_EQ(level->price, *price);
+        EXPECT_EQ(level->aggregate_left.get_quantity(), 100);
+        EXPECT_EQ(level->number_of_active_orders, 1);
+        EXPECT_FALSE(book.best_ask().has_value());
+
+        const auto remaining = book.remaining_quantity(*existing_id);
+        ASSERT_TRUE(remaining.has_value());
+        EXPECT_EQ(remaining->get_quantity(), 100);
 }
 
 TEST(CommandProcessingTest, CancelPartiallyFilledOrderReportsRemaining) {
+        llme::OrderBook book;
         auto price = llme::Price::create_price(1025);
-        ASSERT_TRUE(price.has_value());
-
         auto id = llme::OrderId::create_id(42);
+        auto taker_id = llme::OrderId::create_id(43);
+        ASSERT_TRUE(price.has_value());
         ASSERT_TRUE(id.has_value());
+        ASSERT_TRUE(taker_id.has_value());
 
-        auto order = llme::Order::create_order(*id, llme::Quantity{100}, *price,
-                                               llme::Order::Direction::BUY);
-        ASSERT_TRUE(order.has_value());
+        auto added =
+            book.add_limit({*id, *price, llme::Quantity{100}, llme::Order::Direction::BUY}, 1);
+        ASSERT_EQ(added.size(), 2);
 
-        llme::PriceLevel level{*price, llme::Order::Direction::BUY};
-        ASSERT_TRUE(level.insert(*order));
-        ASSERT_TRUE(level.apply_front_fill(llme::Quantity{30}));
-        ASSERT_EQ(level.query_left().get_quantity(), 70);
+        auto filled = book.add_limit(
+            {*taker_id, *price, llme::Quantity{30}, llme::Order::Direction::SELL}, 2);
+        ASSERT_EQ(filled.size(), 2);
 
-        llme::CancelCommand command{*id};
-        auto event = llme::process_cancel(level, command, 1);
+        const auto *trade = std::get_if<llme::TradeExecuted>(&filled[1].payload);
+        ASSERT_NE(trade, nullptr);
+        EXPECT_EQ(trade->aggressor_id, *taker_id);
+        EXPECT_EQ(trade->resting_id, *id);
+        EXPECT_EQ(trade->price, *price);
+        EXPECT_EQ(trade->deal_quantity.get_quantity(), 30);
+        EXPECT_EQ(trade->aggressor_direction, llme::Order::Direction::SELL);
 
-        auto *success = std::get_if<llme::CancelSuccess>(&event);
+        auto events = llme::process_cancel(book, llme::CancelCommand{*id}, 3);
+        ASSERT_EQ(events.size(), 1);
+        EXPECT_EQ(events[0].input_seq, 3);
+        EXPECT_EQ(events[0].event_seq, 5);
+
+        const auto *success = std::get_if<llme::CancelSuccess>(&events[0].payload);
         ASSERT_NE(success, nullptr);
-        EXPECT_EQ(success->input_seq, 1);
         EXPECT_EQ(success->id, *id);
         EXPECT_EQ(success->canceled_quantity.get_quantity(), 70);
+        EXPECT_EQ(trade->deal_quantity.get_quantity() + success->canceled_quantity.get_quantity(),
+                  100);
 
-        EXPECT_TRUE(level.is_empty());
-        EXPECT_EQ(level.query_order_number(), 0);
-        EXPECT_EQ(level.query_left().get_quantity(), 0);
-        EXPECT_FALSE(level.front_id().has_value());
-        EXPECT_EQ(level.query_price().get_price(), 1025);
-        EXPECT_EQ(level.query_direction(), llme::Order::Direction::BUY);
+        EXPECT_TRUE(book.is_empty());
+        EXPECT_FALSE(book.contains(*id));
+        EXPECT_FALSE(book.contains(*taker_id));
+        EXPECT_FALSE(book.query_level(llme::Order::Direction::BUY, *price).has_value());
 }
 
 TEST(OrderBookTest, EmptyBookNoBestBidOrAsk) {
@@ -2347,7 +2384,7 @@ TEST(OrderBookTest, RejectActiveDuplicateIdAtSameLevel) {
         EXPECT_EQ(*best_bid, *price);
         EXPECT_FALSE(book.best_ask().has_value());
 
-        auto canceled = book.cancel(*id);
+        auto canceled = CancelForTest(book, *id, 3, 4);
         ASSERT_TRUE(canceled.has_value());
         EXPECT_EQ(canceled->get_quantity(), 100);
         EXPECT_FALSE(book.contains(*id));
@@ -2396,7 +2433,7 @@ TEST(OrderBookTest, RejectActiveDuplicateIdAcrossPriceLevels) {
         EXPECT_EQ(*best_bid, *original_price);
         EXPECT_FALSE(book.best_ask().has_value());
 
-        auto canceled = book.cancel(*id);
+        auto canceled = CancelForTest(book, *id, 3, 4);
         ASSERT_TRUE(canceled.has_value());
         EXPECT_EQ(canceled->get_quantity(), 100);
         EXPECT_FALSE(book.contains(*id));
@@ -2444,7 +2481,7 @@ TEST(OrderBookTest, RejectActiveDuplicateIdAcrossDirectionsBeforeMatching) {
         EXPECT_EQ(*best_bid, *bid_price);
         EXPECT_FALSE(book.best_ask().has_value());
 
-        auto canceled = book.cancel(*id);
+        auto canceled = CancelForTest(book, *id, 3, 4);
         ASSERT_TRUE(canceled.has_value());
         EXPECT_EQ(canceled->get_quantity(), 100);
         EXPECT_FALSE(book.contains(*id));
@@ -2467,7 +2504,7 @@ TEST(OrderBookTest, RejectIdReuseAfterCancellation) {
         ASSERT_EQ(initial_events.size(), 2);
         ASSERT_TRUE(book.contains(*id));
 
-        auto canceled = book.cancel(*id);
+        auto canceled = CancelForTest(book, *id, 2, 3);
         ASSERT_TRUE(canceled.has_value());
         EXPECT_EQ(canceled->get_quantity(), 100);
         ASSERT_FALSE(book.contains(*id));
@@ -2476,16 +2513,16 @@ TEST(OrderBookTest, RejectIdReuseAfterCancellation) {
         ASSERT_FALSE(book.best_ask().has_value());
 
         auto events = book.add_limit(
-            llme::AddLimitCommand{*id, *price, llme::Quantity{50}, llme::Order::Direction::BUY}, 2);
+            llme::AddLimitCommand{*id, *price, llme::Quantity{50}, llme::Order::Direction::BUY}, 3);
 
         ASSERT_EQ(events.size(), 1);
         auto *rejected = std::get_if<llme::OrderRejected>(&events[0].payload);
         ASSERT_NE(rejected, nullptr);
         EXPECT_EQ(rejected->order_id, *id);
         EXPECT_EQ(rejected->failure, llme::Failure::ID_IN_HISTORY);
-        EXPECT_EQ(events[0].input_seq, 2);
+        EXPECT_EQ(events[0].input_seq, 3);
 
-        EXPECT_EQ(events[0].event_seq, 3);
+        EXPECT_EQ(events[0].event_seq, 4);
 
         EXPECT_FALSE(book.contains(*id));
         EXPECT_FALSE(book.remaining_quantity(*id).has_value());
@@ -2984,7 +3021,7 @@ TEST(OrderBookTest, BuyPreservesAskFifoAfterPartialFill) {
         ASSERT_TRUE(best_ask.has_value());
         EXPECT_EQ(*best_ask, *price);
 
-        auto canceled = book.cancel(*id_b);
+        auto canceled = CancelForTest(book, *id_b, 5, 10);
         ASSERT_TRUE(canceled.has_value());
         EXPECT_EQ(canceled->get_quantity(), 30);
         EXPECT_FALSE(book.best_ask().has_value());
@@ -3077,7 +3114,7 @@ TEST(OrderBookTest, SellPreservesBidFifoAfterPartialFill) {
         ASSERT_TRUE(best_bid.has_value());
         EXPECT_EQ(*best_bid, *price);
 
-        auto canceled = book.cancel(*id_b);
+        auto canceled = CancelForTest(book, *id_b, 5, 10);
         ASSERT_TRUE(canceled.has_value());
         EXPECT_EQ(canceled->get_quantity(), 30);
         EXPECT_FALSE(book.best_bid().has_value());
@@ -3530,7 +3567,7 @@ static void CheckGlobalCancelAtPosition(std::size_t canceled_position) {
                 auto canceled_id = llme::OrderId::create_id(raw_ids[canceled_position]);
                 ASSERT_TRUE(canceled_id.has_value());
 
-                auto canceled = book.cancel(*canceled_id);
+                auto canceled = CancelForTest(book, *canceled_id, 4, 7);
                 ASSERT_TRUE(canceled.has_value());
                 EXPECT_EQ(canceled->get_quantity(), quantities[canceled_position]);
                 EXPECT_FALSE(book.contains(*canceled_id));
@@ -3574,7 +3611,7 @@ static void CheckGlobalCancelAtPosition(std::size_t canceled_position) {
                                            : llme::Order::Direction::BUY;
 
                 auto events = book.add_limit(
-                    {*taker_id, *price, llme::Quantity{surviving_total}, taker_direction}, 4);
+                    {*taker_id, *price, llme::Quantity{surviving_total}, taker_direction}, 5);
 
                 ASSERT_EQ(events.size(), 3);
                 auto *accepted = std::get_if<llme::OrderAccepted>(&events[0].payload);
@@ -3597,10 +3634,9 @@ static void CheckGlobalCancelAtPosition(std::size_t canceled_position) {
                 }
                 EXPECT_EQ(total_filled, surviving_total);
 
-                // doesn't produce the event_seq。
                 for (std::size_t i = 0; i < events.size(); ++i) {
-                        EXPECT_EQ(events[i].input_seq, 4);
-                        EXPECT_EQ(events[i].event_seq, 7 + i);
+                        EXPECT_EQ(events[i].input_seq, 5);
+                        EXPECT_EQ(events[i].event_seq, 8 + i);
                 }
 
                 for (auto raw_id : raw_ids) {
@@ -3653,7 +3689,7 @@ TEST(OrderBookTest, CancelPartiallyFilledOrderByGlobalId) {
                 ASSERT_TRUE(remaining.has_value());
                 ASSERT_EQ(remaining->get_quantity(), 70);
 
-                auto canceled = book.cancel(*maker_id);
+                auto canceled = CancelForTest(book, *maker_id, 3, 5);
                 ASSERT_TRUE(canceled.has_value());
                 EXPECT_EQ(canceled->get_quantity(), 70);
                 EXPECT_EQ(trade->deal_quantity.get_quantity() + canceled->get_quantity(), 100);
@@ -3692,7 +3728,7 @@ TEST(OrderBookTest, CancelLastOrderAtBestLevelUpdatesBestPrice) {
                 ASSERT_TRUE(best.has_value());
                 ASSERT_EQ(*best, *best_price);
 
-                auto canceled = book.cancel(*best_id);
+                auto canceled = CancelForTest(book, *best_id, 3, 5);
                 ASSERT_TRUE(canceled.has_value());
                 EXPECT_EQ(canceled->get_quantity(), 100);
                 EXPECT_FALSE(book.contains(*best_id));
@@ -3712,7 +3748,7 @@ TEST(OrderBookTest, CancelLastOrderAtBestLevelUpdatesBestPrice) {
                         EXPECT_FALSE(book.best_bid().has_value());
                 }
 
-                auto canceled_other = book.cancel(*other_id);
+                auto canceled_other = CancelForTest(book, *other_id, 4, 6);
                 ASSERT_TRUE(canceled_other.has_value());
                 EXPECT_EQ(canceled_other->get_quantity(), 50);
                 EXPECT_FALSE(book.contains(*other_id));
@@ -3722,7 +3758,7 @@ TEST(OrderBookTest, CancelLastOrderAtBestLevelUpdatesBestPrice) {
         }
 }
 
-TEST(OrderBookTest, FailedGlobalCancelsPreserveBookAndEventSequence) {
+TEST(OrderBookTest, FailedGlobalCancelsPreserveBookAndAdvanceEventSequence) {
         for (auto direction : {llme::Order::Direction::BUY, llme::Order::Direction::SELL}) {
                 llme::OrderBook book;
                 const bool buying = direction == llme::Order::Direction::BUY;
@@ -3755,12 +3791,12 @@ TEST(OrderBookTest, FailedGlobalCancelsPreserveBookAndEventSequence) {
                 ASSERT_EQ(second.size(), 2);
                 ASSERT_EQ(third.size(), 2);
 
-                auto canceled = book.cancel(*canceled_id);
+                auto canceled = CancelForTest(book, *canceled_id, 4, 7);
                 ASSERT_TRUE(canceled.has_value());
                 ASSERT_EQ(canceled->get_quantity(), 50);
 
                 auto filled =
-                    book.add_limit({*taker_id, *better_price, llme::Quantity{20}, opposite}, 4);
+                    book.add_limit({*taker_id, *better_price, llme::Quantity{20}, opposite}, 5);
                 ASSERT_EQ(filled.size(), 2);
                 auto *trade = std::get_if<llme::TradeExecuted>(&filled[1].payload);
                 ASSERT_NE(trade, nullptr);
@@ -3773,8 +3809,12 @@ TEST(OrderBookTest, FailedGlobalCancelsPreserveBookAndEventSequence) {
                 const llme::OrderId failed_ids[] = {*missing_id, *canceled_id, *filled_id,
                                                     *taker_id};
 
+                std::uint64_t cancel_input_seq = 6;
+                std::uint64_t cancel_event_seq = 10;
+
                 for (const auto &failed_id : failed_ids) {
-                        auto result = book.cancel(failed_id);
+                        auto result =
+                            CancelForTest(book, failed_id, cancel_input_seq++, cancel_event_seq++);
                         EXPECT_FALSE(result.has_value());
                         EXPECT_FALSE(book.contains(failed_id));
                         EXPECT_FALSE(book.remaining_quantity(failed_id).has_value());
@@ -3795,16 +3835,15 @@ TEST(OrderBookTest, FailedGlobalCancelsPreserveBookAndEventSequence) {
                 }
 
                 // 已有 6 个挂单事件和 2 个新增/成交事件。
-                // 当前 cancel(ID) 不生成事件，失败撤单也不能消耗事件序号。
                 auto next =
-                    book.add_limit({*next_id, *keeper_price, llme::Quantity{1}, direction}, 5);
+                    book.add_limit({*next_id, *keeper_price, llme::Quantity{1}, direction}, 10);
                 ASSERT_EQ(next.size(), 2);
                 ASSERT_TRUE(std::holds_alternative<llme::OrderAccepted>(next[0].payload));
                 ASSERT_TRUE(std::holds_alternative<llme::OrderRested>(next[1].payload));
-                EXPECT_EQ(next[0].input_seq, 5);
-                EXPECT_EQ(next[1].input_seq, 5);
-                EXPECT_EQ(next[0].event_seq, 9);
-                EXPECT_EQ(next[1].event_seq, 10);
+                EXPECT_EQ(next[0].input_seq, 10);
+                EXPECT_EQ(next[1].input_seq, 10);
+                EXPECT_EQ(next[0].event_seq, 14);
+                EXPECT_EQ(next[1].event_seq, 15);
 
                 EXPECT_TRUE(book.contains(*next_id));
                 auto remaining = book.remaining_quantity(*next_id);
@@ -3860,6 +3899,20 @@ TEST(OrderBookTest, FixedCommandSequenceProducesDeterministicResults) {
                                 EXPECT_EQ(a->direction, b->direction);
                                 EXPECT_EQ(a->price, b->price);
                                 EXPECT_EQ(a->remaining_quantity, b->remaining_quantity);
+                        } else if (const auto *a =
+                                       std::get_if<llme::CancelSuccess>(&first[i].payload)) {
+                                const auto *b =
+                                    std::get_if<llme::CancelSuccess>(&second[i].payload);
+                                ASSERT_NE(b, nullptr);
+                                EXPECT_EQ(a->id, b->id);
+                                EXPECT_EQ(a->canceled_quantity, b->canceled_quantity);
+                        } else if (const auto *a =
+                                       std::get_if<llme::CancelFailure>(&first[i].payload)) {
+                                const auto *b =
+                                    std::get_if<llme::CancelFailure>(&second[i].payload);
+                                ASSERT_NE(b, nullptr);
+                                EXPECT_EQ(a->id, b->id);
+                                EXPECT_EQ(a->reason, b->reason);
                         } else {
                                 FAIL() << "Unhandled event payload";
                         }
@@ -3900,8 +3953,8 @@ TEST(OrderBookTest, FixedCommandSequenceProducesDeterministicResults) {
                 ++input_seq;
         }
 
-        auto canceled_first = first_book.cancel(*id_d);
-        auto canceled_second = second_book.cancel(*id_d);
+        auto canceled_first = CancelForTest(first_book, *id_d, 5, 10);
+        auto canceled_second = CancelForTest(second_book, *id_d, 5, 10);
         ASSERT_TRUE(canceled_first.has_value());
         ASSERT_TRUE(canceled_second.has_value());
         EXPECT_EQ(canceled_first->get_quantity(), 30);
@@ -3910,8 +3963,8 @@ TEST(OrderBookTest, FixedCommandSequenceProducesDeterministicResults) {
         // 已撤销的 ID 再次新增，两个订单簿都必须拒绝。
         llme::AddLimitCommand reused{*id_d, *price_999, llme::Quantity{10},
                                      llme::Order::Direction::BUY};
-        auto rejected_first = first_book.add_limit(reused, 5);
-        auto rejected_second = second_book.add_limit(reused, 5);
+        auto rejected_first = first_book.add_limit(reused, 6);
+        auto rejected_second = second_book.add_limit(reused, 6);
         ASSERT_EQ(rejected_first.size(), 1);
         ASSERT_EQ(rejected_second.size(), 1);
         ASSERT_TRUE(std::holds_alternative<llme::OrderRejected>(rejected_first[0].payload));
@@ -3919,8 +3972,8 @@ TEST(OrderBookTest, FixedCommandSequenceProducesDeterministicResults) {
 
         llme::AddLimitCommand final_command{*id_e, *price_1002, llme::Quantity{25},
                                             llme::Order::Direction::SELL};
-        auto final_first = first_book.add_limit(final_command, 6);
-        auto final_second = second_book.add_limit(final_command, 6);
+        auto final_first = first_book.add_limit(final_command, 7);
+        auto final_second = second_book.add_limit(final_command, 7);
         ASSERT_EQ(final_first.size(), 2);
         ASSERT_EQ(final_second.size(), 2);
         expect_same_events(final_first, final_second);
@@ -4387,7 +4440,7 @@ TEST(OrderBookTest, SnapshotUpdatesAfterCancellationUntilEmpty) {
                     2);
                 EXPECT_FALSE(book.is_empty());
 
-                auto canceled_first = book.cancel(*first_id);
+                auto canceled_first = CancelForTest(book, *first_id, 4, 7);
                 ASSERT_TRUE(canceled_first.has_value());
                 EXPECT_EQ(canceled_first->get_quantity(), 30);
 
@@ -4401,7 +4454,7 @@ TEST(OrderBookTest, SnapshotUpdatesAfterCancellationUntilEmpty) {
                 EXPECT_EQ(levels[1].aggregate_left.get_quantity(), 20);
                 EXPECT_EQ(levels[1].number_of_active_orders, 1);
 
-                auto canceled_second = book.cancel(*second_id);
+                auto canceled_second = CancelForTest(book, *second_id, 5, 8);
                 ASSERT_TRUE(canceled_second.has_value());
                 EXPECT_EQ(canceled_second->get_quantity(), 70);
 
@@ -4414,7 +4467,7 @@ TEST(OrderBookTest, SnapshotUpdatesAfterCancellationUntilEmpty) {
                 EXPECT_EQ(remaining[0].number_of_active_orders, 1);
                 EXPECT_FALSE(book.is_empty());
 
-                auto canceled_other = book.cancel(*other_id);
+                auto canceled_other = CancelForTest(book, *other_id, 6, 9);
                 ASSERT_TRUE(canceled_other.has_value());
                 EXPECT_EQ(canceled_other->get_quantity(), 20);
 
@@ -4463,8 +4516,7 @@ TEST(OrderBookTest, SnapshotValuesAreIndependentOfBookAndOtherCopies) {
         edited.bid_snapshot.clear();
         EXPECT_EQ(saved.bid_snapshot.size(), 1);
 
-        // 删除原簿中的订单和档位，旧快照仍保留原值。
-        auto canceled = book.cancel(*id);
+        auto canceled = CancelForTest(book, *id, 2, 3);
         ASSERT_TRUE(canceled.has_value());
         EXPECT_EQ(canceled->get_quantity(), 30);
         EXPECT_TRUE(book.is_empty());
@@ -4545,8 +4597,8 @@ TEST(OrderBookTest, FixedCommandSequenceProducesIdenticalFullSnapshots) {
                 ++input_seq;
         }
 
-        auto first_cancel = first_book.cancel(*id_e);
-        auto second_cancel = second_book.cancel(*id_e);
+        auto first_cancel = CancelForTest(first_book, *id_e, 7, 14);
+        auto second_cancel = CancelForTest(second_book, *id_e, 7, 14);
         ASSERT_TRUE(first_cancel.has_value());
         ASSERT_TRUE(second_cancel.has_value());
         EXPECT_EQ(first_cancel->get_quantity(), 40);
@@ -4556,7 +4608,6 @@ TEST(OrderBookTest, FixedCommandSequenceProducesIdenticalFullSnapshots) {
         const auto second = second_book.snapshot(10);
         expect_same_snapshot(first, second);
 
-        // 同时检查已知预期，避免两个实现产生相同错误而漏检。
         ASSERT_EQ(first.bid_snapshot.size(), 1);
         ASSERT_EQ(first.ask_snapshot.size(), 1);
         ASSERT_EQ(second.bid_snapshot.size(), 1);
@@ -4571,16 +4622,13 @@ TEST(OrderBookTest, FixedCommandSequenceProducesIdenticalFullSnapshots) {
         EXPECT_EQ(first.ask_snapshot[0].number_of_active_orders, 2);
 }
 
-
 TEST(OrderBookTest, EmptyBookLevelQueriesAndSpreadHaveNoValue) {
         llme::OrderBook book;
         auto price = llme::Price::create_price(1000);
         ASSERT_TRUE(price.has_value());
 
-        EXPECT_FALSE(
-            book.query_level(llme::Order::Direction::BUY, *price).has_value());
-        EXPECT_FALSE(
-            book.query_level(llme::Order::Direction::SELL, *price).has_value());
+        EXPECT_FALSE(book.query_level(llme::Order::Direction::BUY, *price).has_value());
+        EXPECT_FALSE(book.query_level(llme::Order::Direction::SELL, *price).has_value());
         EXPECT_FALSE(book.spread().has_value());
 
         // query doesn't make new level
@@ -4595,8 +4643,8 @@ TEST(OrderBookTest, SingleSidedBookLevelQueriesAndSpread) {
 
         for (auto direction : {Direction::BUY, Direction::SELL}) {
                 llme::OrderBook book;
-                const auto opposite = direction == Direction::BUY
-                    ? Direction::SELL : Direction::BUY;
+                const auto opposite =
+                    direction == Direction::BUY ? Direction::SELL : Direction::BUY;
 
                 auto first_id = llme::OrderId::create_id(1);
                 auto second_id = llme::OrderId::create_id(2);
@@ -4607,16 +4655,13 @@ TEST(OrderBookTest, SingleSidedBookLevelQueriesAndSpread) {
                 ASSERT_TRUE(price.has_value());
                 ASSERT_TRUE(missing_price.has_value());
 
-                auto first = book.add_limit(
-                    {*first_id, *price, llme::Quantity{30}, direction}, 1);
-                auto second = book.add_limit(
-                    {*second_id, *price, llme::Quantity{70}, direction}, 2);
+                auto first = book.add_limit({*first_id, *price, llme::Quantity{30}, direction}, 1);
+                auto second =
+                    book.add_limit({*second_id, *price, llme::Quantity{70}, direction}, 2);
                 ASSERT_EQ(first.size(), 2);
                 ASSERT_EQ(second.size(), 2);
-                ASSERT_TRUE(std::holds_alternative<llme::OrderRested>(
-                    first[1].payload));
-                ASSERT_TRUE(std::holds_alternative<llme::OrderRested>(
-                    second[1].payload));
+                ASSERT_TRUE(std::holds_alternative<llme::OrderRested>(first[1].payload));
+                ASSERT_TRUE(std::holds_alternative<llme::OrderRested>(second[1].payload));
 
                 const auto level = book.query_level(direction, *price);
                 ASSERT_TRUE(level.has_value());
@@ -4624,18 +4669,16 @@ TEST(OrderBookTest, SingleSidedBookLevelQueriesAndSpread) {
                 EXPECT_EQ(level->aggregate_left.get_quantity(), 100);
                 EXPECT_EQ(level->number_of_active_orders, 2);
 
-                EXPECT_FALSE(
-                    book.query_level(direction, *missing_price).has_value());
-                EXPECT_FALSE(
-                    book.query_level(opposite, *price).has_value());
+                EXPECT_FALSE(book.query_level(direction, *missing_price).has_value());
+                EXPECT_FALSE(book.query_level(opposite, *price).has_value());
                 EXPECT_FALSE(book.spread().has_value());
 
-                //query doesn't make new level
+                // query doesn't make new level
                 const auto snapshot = book.snapshot(10);
-                const auto& own_side = direction == Direction::BUY
-                    ? snapshot.bid_snapshot : snapshot.ask_snapshot;
-                const auto& other_side = direction == Direction::BUY
-                    ? snapshot.ask_snapshot : snapshot.bid_snapshot;
+                const auto &own_side =
+                    direction == Direction::BUY ? snapshot.bid_snapshot : snapshot.ask_snapshot;
+                const auto &other_side =
+                    direction == Direction::BUY ? snapshot.ask_snapshot : snapshot.bid_snapshot;
 
                 ASSERT_EQ(own_side.size(), 1);
                 EXPECT_TRUE(other_side.empty());
@@ -4652,8 +4695,6 @@ TEST(OrderBookTest, SingleSidedBookLevelQueriesAndSpread) {
         }
 }
 
-
-
 TEST(OrderBookTest, SpreadUsesBestPricesAcrossMultipleLevels) {
         llme::OrderBook book;
         using Direction = llme::Order::Direction;
@@ -4664,27 +4705,21 @@ TEST(OrderBookTest, SpreadUsesBestPricesAcrossMultipleLevels) {
                 Direction direction;
         };
         const Input inputs[] = {
-            {1, 990, Direction::BUY},
-            {2, 1000, Direction::BUY},
-            {3, 995, Direction::BUY},
-            {4, 1020, Direction::SELL},
-            {5, 1007, Direction::SELL},
-            {6, 1010, Direction::SELL},
+            {1, 990, Direction::BUY},   {2, 1000, Direction::BUY},  {3, 995, Direction::BUY},
+            {4, 1020, Direction::SELL}, {5, 1007, Direction::SELL}, {6, 1010, Direction::SELL},
         };
 
         std::uint64_t input_seq = 1;
-        for (const auto& input : inputs) {
+        for (const auto &input : inputs) {
                 auto id = llme::OrderId::create_id(input.id);
                 auto price = llme::Price::create_price(input.price);
                 ASSERT_TRUE(id.has_value());
                 ASSERT_TRUE(price.has_value());
 
-                auto events = book.add_limit(
-                    {*id, *price, llme::Quantity{10}, input.direction},
-                    input_seq++);
+                auto events =
+                    book.add_limit({*id, *price, llme::Quantity{10}, input.direction}, input_seq++);
                 ASSERT_EQ(events.size(), 2);
-                ASSERT_TRUE(std::holds_alternative<llme::OrderRested>(
-                    events[1].payload));
+                ASSERT_TRUE(std::holds_alternative<llme::OrderRested>(events[1].payload));
         }
 
         const auto spread = book.spread();
@@ -4712,17 +4747,13 @@ TEST(OrderBookTest, SpreadCanBeOneTick) {
         ASSERT_TRUE(ask_price.has_value());
 
         auto bid_events = book.add_limit(
-            {*bid_id, *bid_price, llme::Quantity{30},
-             llme::Order::Direction::BUY}, 1);
+            {*bid_id, *bid_price, llme::Quantity{30}, llme::Order::Direction::BUY}, 1);
         auto ask_events = book.add_limit(
-            {*ask_id, *ask_price, llme::Quantity{70},
-             llme::Order::Direction::SELL}, 2);
+            {*ask_id, *ask_price, llme::Quantity{70}, llme::Order::Direction::SELL}, 2);
         ASSERT_EQ(bid_events.size(), 2);
         ASSERT_EQ(ask_events.size(), 2);
-        ASSERT_TRUE(std::holds_alternative<llme::OrderRested>(
-            bid_events[1].payload));
-        ASSERT_TRUE(std::holds_alternative<llme::OrderRested>(
-            ask_events[1].payload));
+        ASSERT_TRUE(std::holds_alternative<llme::OrderRested>(bid_events[1].payload));
+        ASSERT_TRUE(std::holds_alternative<llme::OrderRested>(ask_events[1].payload));
 
         const auto spread = book.spread();
         ASSERT_TRUE(spread.has_value());
@@ -4750,17 +4781,13 @@ TEST(OrderBookTest, SpreadHandlesExtremeLegalPrices) {
         ASSERT_TRUE(ask_price.has_value());
 
         auto bid_events = book.add_limit(
-            {*bid_id, *bid_price, llme::Quantity{10},
-             llme::Order::Direction::BUY}, 1);
+            {*bid_id, *bid_price, llme::Quantity{10}, llme::Order::Direction::BUY}, 1);
         auto ask_events = book.add_limit(
-            {*ask_id, *ask_price, llme::Quantity{10},
-             llme::Order::Direction::SELL}, 2);
+            {*ask_id, *ask_price, llme::Quantity{10}, llme::Order::Direction::SELL}, 2);
         ASSERT_EQ(bid_events.size(), 2);
         ASSERT_EQ(ask_events.size(), 2);
-        ASSERT_TRUE(std::holds_alternative<llme::OrderRested>(
-            bid_events[1].payload));
-        ASSERT_TRUE(std::holds_alternative<llme::OrderRested>(
-            ask_events[1].payload));
+        ASSERT_TRUE(std::holds_alternative<llme::OrderRested>(bid_events[1].payload));
+        ASSERT_TRUE(std::holds_alternative<llme::OrderRested>(ask_events[1].payload));
 
         const auto spread = book.spread();
         ASSERT_TRUE(spread.has_value());
@@ -4784,8 +4811,7 @@ TEST(OrderBookTest, LevelQueryAndSpreadUpdateAfterExecutions) {
 
                 auto price = llme::Price::create_price(buying ? 1000 : 1010);
                 auto next_price = llme::Price::create_price(buying ? 999 : 1011);
-                auto opposite_price =
-                    llme::Price::create_price(buying ? 1010 : 1000);
+                auto opposite_price = llme::Price::create_price(buying ? 1010 : 1000);
 
                 ASSERT_TRUE(first_id.has_value());
                 ASSERT_TRUE(second_id.has_value());
@@ -4797,34 +4823,30 @@ TEST(OrderBookTest, LevelQueryAndSpreadUpdateAfterExecutions) {
                 ASSERT_TRUE(next_price.has_value());
                 ASSERT_TRUE(opposite_price.has_value());
 
-                ASSERT_EQ(book.add_limit(
-                              {*first_id, *price, llme::Quantity{30}, direction}, 1)
-                              .size(), 2);
-                ASSERT_EQ(book.add_limit(
-                              {*second_id, *price, llme::Quantity{70}, direction}, 2)
-                              .size(), 2);
-                ASSERT_EQ(book.add_limit(
-                              {*next_id, *next_price, llme::Quantity{20}, direction}, 3)
-                              .size(), 2);
-                ASSERT_EQ(book.add_limit(
-                              {*opposite_id, *opposite_price,
-                               llme::Quantity{40}, opposite}, 4)
-                              .size(), 2);
+                ASSERT_EQ(
+                    book.add_limit({*first_id, *price, llme::Quantity{30}, direction}, 1).size(),
+                    2);
+                ASSERT_EQ(
+                    book.add_limit({*second_id, *price, llme::Quantity{70}, direction}, 2).size(),
+                    2);
+                ASSERT_EQ(book.add_limit({*next_id, *next_price, llme::Quantity{20}, direction}, 3)
+                              .size(),
+                          2);
+                ASSERT_EQ(
+                    book.add_limit({*opposite_id, *opposite_price, llme::Quantity{40}, opposite}, 4)
+                        .size(),
+                    2);
 
                 auto spread = book.spread();
                 ASSERT_TRUE(spread.has_value());
                 EXPECT_EQ(spread->value, 10);
 
-                auto events = book.add_limit(
-                    {*taker_id, *price, llme::Quantity{50}, opposite}, 5);
+                auto events = book.add_limit({*taker_id, *price, llme::Quantity{50}, opposite}, 5);
                 ASSERT_EQ(events.size(), 3);
-                ASSERT_TRUE(std::holds_alternative<llme::OrderAccepted>(
-                    events[0].payload));
+                ASSERT_TRUE(std::holds_alternative<llme::OrderAccepted>(events[0].payload));
 
-                const auto* first_trade =
-                    std::get_if<llme::TradeExecuted>(&events[1].payload);
-                const auto* second_trade =
-                    std::get_if<llme::TradeExecuted>(&events[2].payload);
+                const auto *first_trade = std::get_if<llme::TradeExecuted>(&events[1].payload);
+                const auto *second_trade = std::get_if<llme::TradeExecuted>(&events[2].payload);
                 ASSERT_NE(first_trade, nullptr);
                 ASSERT_NE(second_trade, nullptr);
 
@@ -4850,10 +4872,10 @@ TEST(OrderBookTest, LevelQueryAndSpreadUpdateAfterExecutions) {
                 ASSERT_TRUE(spread.has_value());
                 EXPECT_EQ(spread->value, 10);
 
-                auto final_events = book.add_limit(
-                    {*final_taker_id, *price, llme::Quantity{50}, opposite}, 6);
+                auto final_events =
+                    book.add_limit({*final_taker_id, *price, llme::Quantity{50}, opposite}, 6);
                 ASSERT_EQ(final_events.size(), 2);
-                const auto* final_trade =
+                const auto *final_trade =
                     std::get_if<llme::TradeExecuted>(&final_events[1].payload);
                 ASSERT_NE(final_trade, nullptr);
                 EXPECT_EQ(final_trade->aggressor_id, *final_taker_id);
@@ -4874,8 +4896,7 @@ TEST(OrderBookTest, LevelQueryAndSpreadUpdateAfterExecutions) {
                 ASSERT_TRUE(spread.has_value());
                 EXPECT_EQ(spread->value, 11);
 
-                auto opposite_level =
-                    book.query_level(opposite, *opposite_price);
+                auto opposite_level = book.query_level(opposite, *opposite_price);
                 ASSERT_TRUE(opposite_level.has_value());
                 EXPECT_EQ(opposite_level->price, *opposite_price);
                 EXPECT_EQ(opposite_level->aggregate_left.get_quantity(), 40);
@@ -4898,8 +4919,7 @@ TEST(OrderBookTest, LevelQueryAndSpreadUpdateAfterCancellations) {
 
                 auto price = llme::Price::create_price(buying ? 1000 : 1010);
                 auto next_price = llme::Price::create_price(buying ? 999 : 1011);
-                auto opposite_price =
-                    llme::Price::create_price(buying ? 1010 : 1000);
+                auto opposite_price = llme::Price::create_price(buying ? 1010 : 1000);
 
                 ASSERT_TRUE(first_id.has_value());
                 ASSERT_TRUE(second_id.has_value());
@@ -4909,21 +4929,21 @@ TEST(OrderBookTest, LevelQueryAndSpreadUpdateAfterCancellations) {
                 ASSERT_TRUE(next_price.has_value());
                 ASSERT_TRUE(opposite_price.has_value());
 
-                ASSERT_EQ(book.add_limit(
-                              {*first_id, *price, llme::Quantity{30}, direction}, 1)
-                              .size(), 2);
-                ASSERT_EQ(book.add_limit(
-                              {*second_id, *price, llme::Quantity{70}, direction}, 2)
-                              .size(), 2);
-                ASSERT_EQ(book.add_limit(
-                              {*next_id, *next_price, llme::Quantity{20}, direction}, 3)
-                              .size(), 2);
-                ASSERT_EQ(book.add_limit(
-                              {*opposite_id, *opposite_price,
-                               llme::Quantity{40}, opposite}, 4)
-                              .size(), 2);
+                ASSERT_EQ(
+                    book.add_limit({*first_id, *price, llme::Quantity{30}, direction}, 1).size(),
+                    2);
+                ASSERT_EQ(
+                    book.add_limit({*second_id, *price, llme::Quantity{70}, direction}, 2).size(),
+                    2);
+                ASSERT_EQ(book.add_limit({*next_id, *next_price, llme::Quantity{20}, direction}, 3)
+                              .size(),
+                          2);
+                ASSERT_EQ(
+                    book.add_limit({*opposite_id, *opposite_price, llme::Quantity{40}, opposite}, 4)
+                        .size(),
+                    2);
 
-                auto canceled_first = book.cancel(*first_id);
+                auto canceled_first = CancelForTest(book, *first_id, 5, 9);
                 ASSERT_TRUE(canceled_first.has_value());
                 EXPECT_EQ(canceled_first->get_quantity(), 30);
 
@@ -4937,7 +4957,7 @@ TEST(OrderBookTest, LevelQueryAndSpreadUpdateAfterCancellations) {
                 ASSERT_TRUE(spread.has_value());
                 EXPECT_EQ(spread->value, 10);
 
-                auto canceled_second = book.cancel(*second_id);
+                auto canceled_second = CancelForTest(book, *second_id, 6, 10);
                 ASSERT_TRUE(canceled_second.has_value());
                 EXPECT_EQ(canceled_second->get_quantity(), 70);
                 EXPECT_FALSE(book.query_level(direction, *price).has_value());
@@ -4953,27 +4973,24 @@ TEST(OrderBookTest, LevelQueryAndSpreadUpdateAfterCancellations) {
                 EXPECT_EQ(spread->value, 11);
 
                 // cleaning one side
-                auto canceled_next = book.cancel(*next_id);
+                auto canceled_next = CancelForTest(book, *next_id, 7, 11);
                 ASSERT_TRUE(canceled_next.has_value());
                 EXPECT_EQ(canceled_next->get_quantity(), 20);
-                EXPECT_FALSE(
-                    book.query_level(direction, *next_price).has_value());
+                EXPECT_FALSE(book.query_level(direction, *next_price).has_value());
                 EXPECT_FALSE(book.spread().has_value());
                 EXPECT_FALSE(book.is_empty());
 
-                auto opposite_level =
-                    book.query_level(opposite, *opposite_price);
+                auto opposite_level = book.query_level(opposite, *opposite_price);
                 ASSERT_TRUE(opposite_level.has_value());
                 EXPECT_EQ(opposite_level->price, *opposite_price);
                 EXPECT_EQ(opposite_level->aggregate_left.get_quantity(), 40);
                 EXPECT_EQ(opposite_level->number_of_active_orders, 1);
 
                 // after cleaning both sides
-                auto canceled_opposite = book.cancel(*opposite_id);
+                auto canceled_opposite = CancelForTest(book, *opposite_id, 8, 12);
                 ASSERT_TRUE(canceled_opposite.has_value());
                 EXPECT_EQ(canceled_opposite->get_quantity(), 40);
-                EXPECT_FALSE(
-                    book.query_level(opposite, *opposite_price).has_value());
+                EXPECT_FALSE(book.query_level(opposite, *opposite_price).has_value());
                 EXPECT_FALSE(book.spread().has_value());
                 EXPECT_TRUE(book.is_empty());
         }

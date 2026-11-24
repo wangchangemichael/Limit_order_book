@@ -12,18 +12,14 @@ namespace llme {
 
 enum struct Failure { ORDER_NOT_FOUND, ORDER_INVALID_QUANTITY, ID_IN_HISTORY };
 struct CancelSuccess {
-        std::uint64_t input_seq;
         llme::OrderId id;
         llme::Quantity canceled_quantity;
 };
 
 struct CancelFailure {
-        std::uint64_t input_seq;
         llme::OrderId id;
         Failure reason;
 };
-
-using CancelEvent = std::variant<CancelSuccess, CancelFailure>;
 
 struct OrderAccepted {
         llme::OrderId order_id;
@@ -52,7 +48,8 @@ struct TradeExecuted {
         llme::Order::Direction aggressor_direction;
 };
 
-using EventPayload = std::variant<OrderAccepted, OrderRejected, OrderRested, TradeExecuted>;
+using EventPayload = std::variant<OrderAccepted, OrderRejected, OrderRested, TradeExecuted,
+                                  CancelSuccess, CancelFailure>;
 
 struct Event {
         std::uint64_t input_seq;

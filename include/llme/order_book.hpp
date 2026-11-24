@@ -38,8 +38,7 @@ struct BookSnapshot {
         std::vector<LevelSnapshot> ask_snapshot;
 };
 
-struct PriceDifference
-{
+struct PriceDifference {
         std::int64_t value;
 };
 
@@ -57,7 +56,7 @@ class OrderBook {
 
         bool contains(llme::OrderId) const;
         std::optional<llme::Quantity> remaining_quantity(llme::OrderId) const;
-        std::optional<llme::Quantity> cancel(llme::OrderId);
+        std::vector<Event> cancel(const CancelCommand &, std::uint64_t input_seq);
         std::vector<llme::Event> add_limit(const llme::AddLimitCommand &, std::uint64_t);
 
         llme::BookSnapshot snapshot(std::size_t depth) const;
@@ -74,6 +73,7 @@ class OrderBook {
         std::unordered_map<llme::OrderId, llme::OrderLocation, OrderIdHash> order_location_index;
         std::unordered_set<llme::OrderId, OrderIdHash> accepted_id;
         std::uint64_t next_event_seq = 1;
+        std::optional<llme::Quantity> cancel_active(llme::OrderId);
 
         void level_cleaning(llme::Order::Direction direction, llme::Price p);
         std::pair<llme::PriceLevel &, bool> find_or_create_level(llme::Price p,
@@ -82,8 +82,6 @@ class OrderBook {
         bool rest_order(const llme::Order &);
 
         void append_event(std::vector<llme::Event> &, std::uint64_t, llme::EventPayload);
-        
-
 };
 
 } // namespace llme
