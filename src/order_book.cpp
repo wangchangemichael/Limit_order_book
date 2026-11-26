@@ -1,6 +1,7 @@
 #include "llme/order_book.hpp"
 #include <cstdint>
 #include <limits>
+#include <list>
 #include <stdexcept>
 
 std::size_t llme::OrderIdHash::operator()(const llme::OrderId &orderid) const {
@@ -156,6 +157,11 @@ std::vector<llme::Event> llme::OrderBook::cancel(const llme::CancelCommand &cc,
         } else {
                 append_event(event_res, input_seq, llme::CancelSuccess{order_id, *cancel_res});
         }
+
+#ifndef NDEBUG
+        check_invariants();
+#endif
+
         return event_res;
 }
 
@@ -178,6 +184,9 @@ llme::OrderBook::add_limit(const llme::AddLimitCommand &add_command,
                 append_event(
                     events, input_seq,
                     llme::OrderRejected{add_command.id, llme::Failure::ORDER_INVALID_QUANTITY});
+#ifndef NDEBUG
+                check_invariants();
+#endif
                 return events;
         }
 
@@ -185,6 +194,9 @@ llme::OrderBook::add_limit(const llme::AddLimitCommand &add_command,
         if (iter != accepted_id.end()) {
                 append_event(events, input_seq,
                              llme::OrderRejected{add_command.id, llme::Failure::ID_IN_HISTORY});
+#ifndef NDEBUG
+                check_invariants();
+#endif
                 return events;
         }
 
@@ -298,6 +310,10 @@ llme::OrderBook::add_limit(const llme::AddLimitCommand &add_command,
         auto [history_iter, created] = accepted_id.emplace(add_command.id);
         if (!created)
                 throw std::logic_error("History adding failed");
+
+#ifndef NDEBUG
+        check_invariants();
+#endif
         return events;
 }
 
@@ -352,4 +368,107 @@ std::optional<llme::PriceDifference> llme::OrderBook::spread() const {
         }
 
         return llme::PriceDifference{ask->get_price() - bid->get_price()};
+}
+
+void llme::OrderBook::check_invariants() const {
+        std::size_t total{0};
+        std::unordered_set<llme::OrderId, llme::OrderIdHash> seen;
+        for (const auto &bid_pair : bid_side) {
+                bid_pair.second.check_invariants();
+                if (bid_pair.second.is_empty())
+                        throw std::logic_error("Some price-level is empty in OrderBook");
+                if (!(bid_pair.first == bid_pair.second.query_price()))
+                        throw std::logic_error(
+                            "The price of the level does not match its key in OrderBook's mapping");
+                if (bid_pair.second.query_direction() != llme::Order::Direction::BUY)
+                        throw std::logic_error("direction mismatch: should be buy");
+                if (total >
+                    std::numeric_limits<std::size_t>::max() - bid_pair.second.query_order_number())
+                        throw std::logic_error("The number of records exceeds allowed limit");
+                total += bid_pair.second.query_order_number();
+                const std::list<llme::Order> &level_queue = bid_pair.second.orders();
+                for (const auto &order : level_queue) {
+                        if (!seen.insert(order.query_id()).second) {
+                                throw std::logic_error("Duplicated Id in OrderBook record");
+                        }
+                        auto index_iter = order_location_index.find(order.query_id());
+                        if (index_iter == order_location_index.end())
+                                throw std::logic_error("Record not in active order");
+                        if (index_iter->second.direction != llme::Order::Direction::BUY)
+                                throw std::logic_error("Direction Mismatch");
+                        if (index_iter->second.price != order.query_price())
+                                throw std::logic_error("Price Level mismatch");
+                        if (accepted_id.find(order.query_id()) == accepted_id.end())
+                                throw std::logic_error("Order Id not in accepted id");
+                        if (!index_iter->second.handle.refers_to(order))
+                                throw std::logic_error("the record in active order is not the same "
+                                                       "object as in mapping");
+                }
+        }
+
+        for (const auto &ask_pair : ask_side) {
+                ask_pair.second.check_invariants();
+                if (ask_pair.second.is_empty())
+                        throw std::logic_error("Some price-level is empty in OrderBook");
+                if (!(ask_pair.first == ask_pair.second.query_price()))
+                        throw std::logic_error(
+                            "The price of the level does not match its key in OrderBook's mapping");
+                if (ask_pair.second.query_direction() != llme::Order::Direction::SELL)
+                        throw std::logic_error("direction mismatch: should be sell");
+
+                if (total >
+                    std::numeric_limits<std::size_t>::max() - ask_pair.second.query_order_number())
+                        throw std::logic_error("The number of records exceeds allowed limit");
+                total += ask_pair.second.query_order_number();
+                const std::list<llme::Order> &level_queue = ask_pair.second.orders();
+                for (const auto &order : level_queue) {
+                        if (!seen.insert(order.query_id()).second) {
+                                throw std::logic_error("Duplicated Id in OrderBook record");
+                        }
+                        auto index_iter = order_location_index.find(order.query_id());
+                        if (index_iter == order_location_index.end())
+                                throw std::logic_error("Record not in active order");
+                        if (index_iter->second.direction != llme::Order::Direction::SELL)
+                                throw std::logic_error("Direction Mismatch");
+                        if (index_iter->second.price != order.query_price())
+                                throw std::logic_error("Price Level mismatch");
+                        if (accepted_id.find(order.query_id()) == accepted_id.end())
+                                throw std::logic_error("Order Id not in accepted id");
+                        if (!index_iter->second.handle.refers_to(order))
+                                throw std::logic_error("the record in active order is not the same "
+                                                       "object as in mapping");
+                }
+        }
+
+        if (total != order_location_index.size())
+                throw std::logic_error(
+                    "Number of record orders does not match that of active orders");
+        auto bid_best = best_bid();
+        auto ask_best = best_ask();
+        if (bid_best.has_value() && ask_best.has_value()) {
+                if (bid_best->get_price() >= ask_best->get_price())
+                        throw std::logic_error("best bid exceedes best ask");
+        }
+
+        for (const auto &active_pair : order_location_index) {
+
+                if (accepted_id.find(active_pair.first) == accepted_id.end()) {
+                        throw std::logic_error("active order not in accepted history");
+                }
+
+                llme::OrderLocation location = active_pair.second;
+                llme::Order::Direction d = location.direction;
+                llme::Price p = location.price;
+                if (d == llme::Order::Direction::BUY) {
+                        auto pl = bid_side.find(p);
+                        if (pl == bid_side.end())
+                                throw std::logic_error(
+                                    "The record in active order does not present in mapping");
+                } else {
+                        auto pl = ask_side.find(p);
+                        if (pl == ask_side.end())
+                                throw std::logic_error(
+                                    "The record in active order does not present in mapping");
+                }
+        }
 }

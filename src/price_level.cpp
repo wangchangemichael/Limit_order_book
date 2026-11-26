@@ -1,6 +1,7 @@
 #include "llme/price_level.hpp"
 #include <algorithm>
 #include <iterator>
+#include <memory>
 #include <stdexcept>
 
 llme::PriceLevel::PriceLevel(llme::Price p, llme::Order::Direction d)
@@ -104,4 +105,30 @@ llme::Quantity llme::PriceLevel::cancel(llme::PriceLevel::OrderHandle oh) {
         llme::Quantity left_copy = iter->query_left();
         queue.erase(iter);
         return left_copy;
+}
+
+void llme::PriceLevel::check_invariants() const {
+        llme::Quantity recalc_left{0};
+        for (const auto &order : queue) {
+                if (order.query_price() != limited_price)
+                        throw std::logic_error(
+                            "rested order price does not match the limit of the book");
+                if (order.query_direction() != direction)
+                        throw std::logic_error(
+                            "rested order direction does not match the direction of the book");
+                if (order.query_left().get_quantity() == 0 ||
+                    order.query_left() > order.query_total())
+                        throw std::logic_error("rested order left quantity invalid");
+                bool add_res = recalc_left.try_add(order.query_left());
+                if (!add_res)
+                        throw std::logic_error("error when checking invariant : left sum failed");
+        }
+        if (recalc_left != left_total)
+                throw std::logic_error("The total left does not match the record");
+}
+
+const std::list<llme::Order> &llme::PriceLevel::orders() const { return queue; }
+
+bool llme::PriceLevel::OrderHandle::refers_to(const llme::Order &o) const {
+        return std::addressof(*iter) == std::addressof(o);
 }

@@ -67,6 +67,8 @@ class OrderBook {
 
         std::optional<llme::PriceDifference> spread() const;
 
+        void check_invariants() const;
+
       private:
         std::map<llme::Price, llme::PriceLevel, std::greater<llme::Price>> bid_side;
         std::map<llme::Price, llme::PriceLevel, std::less<llme::Price>> ask_side;

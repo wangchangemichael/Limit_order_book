@@ -399,6 +399,7 @@ TEST(PriceLevelTest, EmptyLevelTest) {
         auto p = llme::Price::create_price(1025);
         ASSERT_TRUE(p.has_value());
         llme::PriceLevel pl{*p, llme::Order::Direction::BUY};
+        EXPECT_NO_THROW(pl.check_invariants());
 
         EXPECT_TRUE(pl.is_empty());
         EXPECT_EQ(pl.query_price().get_price(), 1025);
@@ -423,6 +424,7 @@ TEST(PriceLevelTest, InsertOneOrder) {
 
         bool res = pl.insert(*order);
         ASSERT_TRUE(res);
+        EXPECT_NO_THROW(pl.check_invariants());
         EXPECT_FALSE(pl.is_empty());
         EXPECT_EQ(pl.query_left().get_quantity(), 100);
         EXPECT_EQ(pl.query_order_number(), 1);
@@ -736,6 +738,7 @@ TEST(PriceLevelTest, CancelTheOnlyOrder) {
         auto cancel_succeeded = pl.cancel(*id);
         ASSERT_TRUE(cancel_succeeded.has_value());
         EXPECT_EQ(cancel_succeeded->get_quantity(), 100);
+        EXPECT_NO_THROW(pl.check_invariants());
 
         auto front_id = pl.front_id();
         ASSERT_FALSE(front_id.has_value());
@@ -1117,6 +1120,7 @@ TEST(PriceLevelTest, PartiallyFillFrontOrder) {
         ASSERT_TRUE(level.insert(*order_b));
 
         ASSERT_TRUE(level.apply_front_fill(llme::Quantity{30}));
+        EXPECT_NO_THROW(level.check_invariants());
 
         EXPECT_FALSE(level.is_empty());
         EXPECT_EQ(level.query_order_number(), 2);
@@ -1150,6 +1154,7 @@ TEST(PriceLevelTest, FullyFillFrontOrder) {
         ASSERT_TRUE(level.insert(*order_b));
 
         ASSERT_TRUE(level.apply_front_fill(llme::Quantity{100}));
+        EXPECT_NO_THROW(level.check_invariants());
 
         EXPECT_FALSE(level.is_empty());
         EXPECT_EQ(level.query_order_number(), 1);
@@ -4994,4 +4999,138 @@ TEST(OrderBookTest, LevelQueryAndSpreadUpdateAfterCancellations) {
                 EXPECT_FALSE(book.spread().has_value());
                 EXPECT_TRUE(book.is_empty());
         }
+}
+
+TEST(PriceLevelTest, HandleRefersToCorrectNodeAfterFillAndOtherCancellation) {
+        auto price = llme::Price::create_price(1000);
+        auto id_a = llme::OrderId::create_id(1);
+        auto id_b = llme::OrderId::create_id(2);
+        ASSERT_TRUE(price.has_value());
+        ASSERT_TRUE(id_a.has_value());
+        ASSERT_TRUE(id_b.has_value());
+
+        auto order_a = llme::Order::create_order(*id_a, llme::Quantity{100}, *price,
+                                                 llme::Order::Direction::BUY);
+        auto order_b = llme::Order::create_order(*id_b, llme::Quantity{50}, *price,
+                                                 llme::Order::Direction::BUY);
+        ASSERT_TRUE(order_a.has_value());
+        ASSERT_TRUE(order_b.has_value());
+
+        llme::PriceLevel level{*price, llme::Order::Direction::BUY};
+        auto handle_a = level.insert_with_handle(*order_a);
+        auto handle_b = level.insert_with_handle(*order_b);
+        ASSERT_TRUE(handle_a.has_value());
+        ASSERT_TRUE(handle_b.has_value());
+        ASSERT_EQ(level.orders().size(), 2);
+
+        EXPECT_TRUE(handle_a->refers_to(level.orders().front()));
+        EXPECT_FALSE(handle_a->refers_to(level.orders().back()));
+        EXPECT_TRUE(handle_b->refers_to(level.orders().back()));
+        EXPECT_FALSE(handle_b->refers_to(level.orders().front()));
+
+        ASSERT_TRUE(level.apply_front_fill(llme::Quantity{30}));
+        ASSERT_EQ(level.orders().size(), 2);
+        EXPECT_TRUE(handle_a->refers_to(level.orders().front()));
+        EXPECT_FALSE(handle_a->refers_to(level.orders().back()));
+        EXPECT_EQ(handle_a->left().get_quantity(), 70);
+        EXPECT_NO_THROW(level.check_invariants());
+
+        auto canceled = level.cancel(*handle_b);
+        EXPECT_EQ(canceled.get_quantity(), 50);
+
+        ASSERT_EQ(level.orders().size(), 1);
+        EXPECT_EQ(level.orders().front().query_id(), *id_a);
+        EXPECT_TRUE(handle_a->refers_to(level.orders().front()));
+        EXPECT_EQ(handle_a->left().get_quantity(), 70);
+        EXPECT_EQ(level.query_left().get_quantity(), 70);
+        EXPECT_NO_THROW(level.check_invariants());
+}
+
+TEST(OrderBookTest, ExplicitInvariantChecksAcrossCommandLifecycle) {
+        llme::OrderBook book;
+        using Direction = llme::Order::Direction;
+
+        EXPECT_NO_THROW(book.check_invariants());
+
+        auto id_a = llme::OrderId::create_id(1);
+        auto id_b = llme::OrderId::create_id(2);
+        auto id_c = llme::OrderId::create_id(3);
+        auto id_d = llme::OrderId::create_id(4);
+        auto p999 = llme::Price::create_price(999);
+        auto p1000 = llme::Price::create_price(1000);
+        auto p1001 = llme::Price::create_price(1001);
+        ASSERT_TRUE(id_a.has_value());
+        ASSERT_TRUE(id_b.has_value());
+        ASSERT_TRUE(id_c.has_value());
+        ASSERT_TRUE(id_d.has_value());
+        ASSERT_TRUE(p999.has_value());
+        ASSERT_TRUE(p1000.has_value());
+        ASSERT_TRUE(p1001.has_value());
+
+        auto first = book.add_limit({*id_a, *p1000, llme::Quantity{30}, Direction::SELL}, 1);
+        ASSERT_EQ(first.size(), 2);
+        EXPECT_NO_THROW(book.check_invariants());
+
+        auto second = book.add_limit({*id_b, *p1001, llme::Quantity{70}, Direction::SELL}, 2);
+        ASSERT_EQ(second.size(), 2);
+        EXPECT_NO_THROW(book.check_invariants());
+
+        auto matched = book.add_limit({*id_c, *p1001, llme::Quantity{50}, Direction::BUY}, 3);
+        ASSERT_EQ(matched.size(), 3);
+
+        const auto *trade_a = std::get_if<llme::TradeExecuted>(&matched[1].payload);
+        const auto *trade_b = std::get_if<llme::TradeExecuted>(&matched[2].payload);
+        ASSERT_NE(trade_a, nullptr);
+        ASSERT_NE(trade_b, nullptr);
+
+        EXPECT_EQ(trade_a->aggressor_id, *id_c);
+        EXPECT_EQ(trade_a->resting_id, *id_a);
+        EXPECT_EQ(trade_a->price, *p1000);
+        EXPECT_EQ(trade_a->deal_quantity.get_quantity(), 30);
+        EXPECT_EQ(trade_a->aggressor_direction, Direction::BUY);
+
+        EXPECT_EQ(trade_b->aggressor_id, *id_c);
+        EXPECT_EQ(trade_b->resting_id, *id_b);
+        EXPECT_EQ(trade_b->price, *p1001);
+        EXPECT_EQ(trade_b->deal_quantity.get_quantity(), 20);
+        EXPECT_EQ(trade_b->aggressor_direction, Direction::BUY);
+
+        EXPECT_FALSE(book.contains(*id_a));
+        EXPECT_FALSE(book.contains(*id_c));
+        auto remaining = book.remaining_quantity(*id_b);
+        ASSERT_TRUE(remaining.has_value());
+        EXPECT_EQ(remaining->get_quantity(), 50);
+        EXPECT_NO_THROW(book.check_invariants());
+
+        auto bid = book.add_limit({*id_d, *p999, llme::Quantity{10}, Direction::BUY}, 4);
+        ASSERT_EQ(bid.size(), 2);
+        EXPECT_NO_THROW(book.check_invariants());
+
+        auto canceled_b = CancelForTest(book, *id_b, 5, 10);
+        ASSERT_TRUE(canceled_b.has_value());
+        EXPECT_EQ(canceled_b->get_quantity(), 50);
+        EXPECT_FALSE(book.best_ask().has_value());
+        EXPECT_NO_THROW(book.check_invariants());
+
+        auto reused = book.add_limit({*id_b, *p1001, llme::Quantity{10}, Direction::SELL}, 6);
+        ASSERT_EQ(reused.size(), 1);
+        const auto *rejected = std::get_if<llme::OrderRejected>(&reused[0].payload);
+        ASSERT_NE(rejected, nullptr);
+        EXPECT_EQ(rejected->order_id, *id_b);
+        EXPECT_EQ(rejected->failure, llme::Failure::ID_IN_HISTORY);
+        EXPECT_EQ(reused[0].input_seq, 6);
+        EXPECT_EQ(reused[0].event_seq, 11);
+        EXPECT_NO_THROW(book.check_invariants());
+
+        auto failed = CancelForTest(book, *id_a, 7, 12);
+        EXPECT_FALSE(failed.has_value());
+        EXPECT_NO_THROW(book.check_invariants());
+
+        auto canceled_d = CancelForTest(book, *id_d, 8, 13);
+        ASSERT_TRUE(canceled_d.has_value());
+        EXPECT_EQ(canceled_d->get_quantity(), 10);
+        EXPECT_TRUE(book.is_empty());
+        EXPECT_FALSE(book.best_bid().has_value());
+        EXPECT_FALSE(book.best_ask().has_value());
+        EXPECT_NO_THROW(book.check_invariants());
 }

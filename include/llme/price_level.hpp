@@ -17,6 +17,7 @@ class PriceLevel {
               public:
                 llme::OrderId id() const;
                 llme::Quantity left() const;
+                bool refers_to(const llme::Order &) const;
 
               private:
                 std::list<llme::Order>::iterator iter;
@@ -34,6 +35,8 @@ class PriceLevel {
         llme::Quantity cancel(OrderHandle);
         bool apply_front_fill(llme::Quantity);
         std::optional<OrderHandle> insert_with_handle(const llme::Order &);
+        void check_invariants() const;
+        const std::list<llme::Order> &orders() const;
 
       private:
         llme::Price limited_price;
