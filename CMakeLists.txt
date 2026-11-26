@@ -72,6 +72,7 @@ target_link_libraries(llme_core PRIVATE llme_build_options)
 
 add_executable(llme_demo src/main.cpp)
 target_link_libraries(llme_demo PRIVATE llme_build_options)
+target_link_libraries(llme_demo PRIVATE llme_core)
 
 
 
